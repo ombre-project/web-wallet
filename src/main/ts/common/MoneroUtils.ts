@@ -15,7 +15,7 @@ export default class MoneroUtils {
   // static variables
   static PROXY_TO_WORKER = false;
   static NUM_MNEMONIC_WORDS = 25;
-  static AU_PER_XMR = 1000000000000n;
+  static AU_PER_XMR = 1000000000n;   // Ombre: 1 OMB is 10^9 atomic units
   static RING_SIZE = 16;
 
   /**
@@ -24,7 +24,7 @@ export default class MoneroUtils {
    * @return {string} the version of this monero-ts library
    */
   static getVersion() {
-    return "0.11.23";
+    return "0.11.23-ombre.1";
   }
   
   /**
@@ -408,16 +408,16 @@ export default class MoneroUtils {
       
       // parse result to json
       let json = JSON.parse(json_str);                                          // parsing json gives arrays of block and tx strings
-      json.blocks = json.blocks.map(blockStr => JSON.parse(blockStr));          // replace block strings with parsed blocks
-      json.txs = json.txs.map(txs => txs ? txs.map(tx => JSON.parse(tx.replace(",", "{") + "}")) : []); // modify tx string to proper json and parse // TODO: more efficient way than this json manipulation?
+      json.blocks = json.blocks.map(blockStr => JSON.parse(GenUtils.stringifyBigInts(blockStr)));  // replace block strings with parsed blocks (Ombre: amounts above 2^53 stay exact)
+      json.txs = json.txs.map(txs => txs ? txs.map(tx => JSON.parse(GenUtils.stringifyBigInts(tx.replace(",", "{") + "}"))) : []); // modify tx string to proper json and parse // TODO: more efficient way than this json manipulation?
       return json;
     });
   }
   
   /**
-   * Convert XMR to atomic units.
+   * Convert OMB to atomic units (Ombre keeps monero-ts's XMR names).
    * 
-   * @param {number | string} amountXmr - amount in XMR to convert to atomic units
+   * @param {number | string} amountXmr - amount in OMB to convert to atomic units
    * @return {bigint} amount in atomic units
    */
   static xmrToAtomicUnits(amountXmr: number | string): bigint {
@@ -425,13 +425,13 @@ export default class MoneroUtils {
   }
   
   /**
-   * Convert atomic units to XMR.
+   * Convert atomic units to OMB, with 9 decimals.
    * 
-   * @param {bigint | string} amountAtomicUnits - amount in atomic units to convert to XMR
-   * @return {number} amount in XMR 
+   * @param {bigint | string} amountAtomicUnits - amount in atomic units to convert to OMB
+   * @return {number} amount in OMB
    */
   static atomicUnitsToXmr(amountAtomicUnits: bigint | string): number {
-    return new Decimal(amountAtomicUnits.toString()).div(MoneroUtils.AU_PER_XMR.toString()).toDecimalPlaces(12, Decimal.ROUND_HALF_UP).toNumber();
+    return new Decimal(amountAtomicUnits.toString()).div(MoneroUtils.AU_PER_XMR.toString()).toDecimalPlaces(9, Decimal.ROUND_HALF_UP).toNumber();
   }
 
   /**

@@ -1017,7 +1017,7 @@ class MoneroDaemonRpc extends MoneroDaemon {
     block.setTxHashes(rpcBlock.tx_hashes === undefined ? [] : rpcBlock.tx_hashes);
     
     // build miner tx
-    let rpcMinerTx = rpcBlock.json ? JSON.parse(rpcBlock.json).miner_tx : rpcBlock.miner_tx;  // may need to be parsed from json
+    let rpcMinerTx = rpcBlock.json ? JSON.parse(GenUtils.stringifyBigInts(rpcBlock.json)).miner_tx : rpcBlock.miner_tx;  // may need to be parsed from json (Ombre: amounts above 2^53 stay exact)
     let minerTx = new MoneroTx();
     block.setMinerTx(minerTx);
     minerTx.setIsConfirmed(true);
@@ -1135,8 +1135,8 @@ class MoneroDaemonRpc extends MoneroDaemon {
         tx.getOutputs()[i].setIndex(tx.getOutputIndices()[i]);  // transfer output indices to outputs
       }
     }
-    if (rpcTx.as_json) MoneroDaemonRpc.convertRpcTx(JSON.parse(rpcTx.as_json), tx);
-    if (rpcTx.tx_json) MoneroDaemonRpc.convertRpcTx(JSON.parse(rpcTx.tx_json), tx);
+    if (rpcTx.as_json) MoneroDaemonRpc.convertRpcTx(JSON.parse(GenUtils.stringifyBigInts(rpcTx.as_json)), tx);  // Ombre: amounts above 2^53 stay exact
+    if (rpcTx.tx_json) MoneroDaemonRpc.convertRpcTx(JSON.parse(GenUtils.stringifyBigInts(rpcTx.tx_json)), tx);
     if (!tx.getIsRelayed()) tx.setLastRelayedTimestamp(undefined);  // TODO monerod: returns last_relayed_timestamp despite relayed: false, self inconsistent
     
     // return built transaction

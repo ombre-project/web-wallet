@@ -11,15 +11,13 @@
     }
   }
 
-# build monero-project translations directory
-cd ./external/monero-cpp/external/monero-project || exit 1
-git submodule update --init --force || exit 1
-HOST_NCORES=$(nproc 2>/dev/null || shell nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1)
-make release-static -j$HOST_NCORES		# don't exit because this will build translations directory even if build fails
-cd ../../../../ || exit 1
+# Ombre: the core is the Ombre source folder in OMBRE_DIR, built natively already (its translations header)
+[ -f "${OMBRE_DIR}/src/cryptonote_config.h" ] || { echo "Set OMBRE_DIR to an Ombre source folder, e.g. OMBRE_DIR=\$HOME/ombre"; exit 1; }
+[ -f "${OMBRE_DIR}/build/release/translations/translation_files.h" ] || { echo "Build Ombre in ${OMBRE_DIR} first"; exit 1; }
+export OMBRE_DIR
 
-# install node modules
-npm install || exit 1
+# install node modules as package-lock.json gives them
+npm ci || exit 1
 
 # build boost
 ./bin/build_boost_emscripten.sh || exit 1
@@ -30,5 +28,4 @@ npm install || exit 1
 # build dist (wasm, commonjs , web worker)
 ./bin/build_dist.sh || exit 1
 
-# build browser tests
-./bin/build_browser_tests.sh --no-serve || exit 1
+# Ombre: no browser tests; monero-ts's tests need monerod. The checks are in tests/ombre/.

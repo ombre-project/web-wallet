@@ -34,12 +34,24 @@ include_directories("${MONERO_CPP_SRC}")
 # monero-project
 ##################
 
-set(MONERO_PROJECT "${MONERO_CPP}/external/monero-project")
+# Ombre: the core is an Ombre source folder (commit 3.15 or later), given as OMBRE_DIR in the environment or to
+# cmake, and built natively once: the wallet takes its translations header from that build.
+if(NOT OMBRE_DIR)
+  set(OMBRE_DIR "$ENV{OMBRE_DIR}")
+endif()
+get_filename_component(OMBRE_DIR "${OMBRE_DIR}" ABSOLUTE)
+if(NOT EXISTS "${OMBRE_DIR}/src/cryptonote_config.h" OR NOT EXISTS "${OMBRE_DIR}/utils/ombre/block1.py")
+  message(FATAL_ERROR "OMBRE_DIR must name an Ombre source folder, such as OMBRE_DIR=$HOME/ombre (now: '${OMBRE_DIR}')")
+endif()
+if(NOT EXISTS "${OMBRE_DIR}/build/release/translations/translation_files.h")
+  message(FATAL_ERROR "${OMBRE_DIR}/build/release/translations/translation_files.h is missing: build Ombre first")
+endif()
+set(MONERO_PROJECT "${OMBRE_DIR}")
 set(MONERO_PROJECT_SRC "${MONERO_PROJECT}/src")
 
 # generate version.cpp from monero-project git state for MONERO_VERSION* symbols
-list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/${MONERO_PROJECT}/cmake")
-include("${CMAKE_SOURCE_DIR}/${MONERO_PROJECT}/cmake/Version.cmake")
+list(APPEND CMAKE_MODULE_PATH "${MONERO_PROJECT}/cmake")
+include("${MONERO_PROJECT}/cmake/Version.cmake")
 
 # headers
 include_directories("src/main/cpp")
@@ -59,7 +71,6 @@ include_directories("${MONERO_PROJECT_SRC}/cryptonote_basic")
 include_directories("${MONERO_PROJECT}/external/")
 include_directories("${MONERO_PROJECT}/external/easylogging++")
 include_directories("${MONERO_PROJECT}/external/rapidjson/include")
-include_directories("${MONERO_PROJECT}/external/unbound/libunbound")
 include_directories("${MONERO_PROJECT}/external/db_drivers/liblmdb")
 include_directories("${MONERO_PROJECT}/contrib/epee/include")
 include_directories("${MONERO_PROJECT}/contrib/epee/include/net")
@@ -77,7 +88,13 @@ include_directories("${CMAKE_BINARY_DIR}/generated_include")
 # Unbound
 #############
 
-include_directories("~/unbound-1.22.0/libunbound")
+# util.cpp includes unbound.h, for functions the wallet never calls. Ombre: take the header of the build machine's
+# libunbound-dev (the native Ombre build needs it too), copied alone, so that no other system header joins the build.
+find_file(UNBOUND_HEADER unbound.h PATHS /usr/include /usr/local/include NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+if(NOT UNBOUND_HEADER)
+  message(FATAL_ERROR "unbound.h not found: install libunbound-dev")
+endif()
+configure_file("${UNBOUND_HEADER}" "${CMAKE_BINARY_DIR}/generated_include/unbound.h" COPYONLY)
 
 #############
 # OpenSSL
