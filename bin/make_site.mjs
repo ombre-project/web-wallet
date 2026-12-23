@@ -37,7 +37,8 @@ const hash = (data, encoding, kind = "sha256") => createHash(kind).update(data).
 
 const [settingsFile, outputFolder = path.join(ROOT, "build/site")] = process.argv.slice(2);
 if (!settingsFile) fail("name a settings file, such as a copy of site/config.example.json");
-for (const part of ["app.js", "worker.js", "packages.txt", "notices.txt", "version.txt"]) {
+const TEXTS = ["packages.txt", "packages-reader.txt", "notices.txt", "notices-reader.txt"];
+for (const part of ["app.js", "worker.js", "reader.js", "version.txt", ...TEXTS]) {
   if (!fs.existsSync(path.join(PARTS, part)))
     fail("the page's bundles are not built: run npm run build_site (bin/build_all.sh does it too)");
 }
@@ -144,7 +145,9 @@ const style = Buffer.from(
 );
 const part = (name) => fs.readFileSync(path.join(PARTS, name));
 const app = part("app.js"),
-  worker = part("worker.js"),
+  worker = asset("worker.js", part("worker.js")),
+  freeWorker = asset("free-worker.js", part("worker.js")), // the same program, with another header: see below
+  reader = asset("reader.js", part("reader.js")),
   version = part("version.txt").toString().trim();
 
 write(
@@ -159,38 +162,119 @@ write(
     STYLE_HASH: integrity(style),
     APP: asset("app.js", app),
     APP_HASH: integrity(app),
-    WORKER: asset("worker.js", worker),
+    WORKER: worker,
+    FREE_WORKER: freeWorker,
+    READER: reader,
   }),
 );
 write("favicon.svg", read("site/favicon.svg"));
-const notices = `${"-".repeat(100)}\nCopyright notices inside the code of these packages\n\n${part("notices.txt")}`;
-write("licenses.txt", [read("site/licenses.txt"), part("packages.txt"), notices].join("\n"));
+const [packages, packagesReader, ...notices] = TEXTS.map(part);
+const heading = `${"-".repeat(100)}\nCopyright notices inside the code of these packages\n`;
+write("licenses.txt", [read("site/licenses.txt"), packages, packagesReader, heading, ...notices].join("\n"));
+
+/** The page's icon as a PNG file for a phone's home screen: the bars of favicon.svg on the page's own colour, small enough
+ *  for the round and the drop-shaped masks that phones cut icons with. The pixels are not compressed, so that every version
+ *  of Node.js writes the same file. */
+function icon(size) {
+  const colours = [
+    "f6f8f7",
+    ...read("site/favicon.svg")
+      .toString()
+      .match(/(?<=fill="#)[0-9a-f]{6}/g),
+  ];
+  const bar = Math.round(size * 0.121),
+    gap = Math.round(size * 0.02),
+    side = colours.length * (bar + gap) - bar - 2 * gap,
+    edge = (size - side) >> 1;
+  const colour = (x, y) => {
+    const [across, down] = [x - edge, y - edge];
+    const inside = across >= 0 && across < side && down >= 0 && down < side && across % (bar + gap) < bar;
+    return inside ? 1 + Math.floor(across / (bar + gap)) : 0;
+  };
+  const rows = Buffer.concat(
+    Array.from({ length: size }, (_, y) =>
+      Buffer.from([0, ...Array.from({ length: size / 2 }, (_, i) => (colour(2 * i, y) << 4) | colour(2 * i + 1, y))]),
+    ),
+  );
+  const crc = (data) => {
+    let rest = ~0;
+    for (const byte of data) {
+      rest ^= byte;
+      for (let i = 0; i < 8; i++) rest = (rest >>> 1) ^ (rest & 1 ? 0xedb88320 : 0);
+    }
+    return ~rest >>> 0;
+  };
+  const number = (value, bytes = 4) => Buffer.from(value.toString(16).padStart(2 * bytes, "0"), "hex");
+  const chunk = (kind, data) => {
+    const body = Buffer.concat([Buffer.from(kind), data]);
+    return Buffer.concat([number(data.length), body, number(crc(body))]);
+  };
+  const blocks = [];
+  for (let at = 0; at < rows.length; at += 0xffff) {
+    const block = rows.subarray(at, at + 0xffff),
+      length = Buffer.alloc(4);
+    length.writeUInt16LE(block.length, 0);
+    length.writeUInt16LE(0xffff - block.length, 2);
+    blocks.push(Buffer.from([at + 0xffff >= rows.length ? 1 : 0]), length, block);
+  }
+  let [a, b] = [1, 0]; // Adler-32
+  for (const byte of rows) [a, b] = [(a + byte) % 65521, (a + b + byte) % 65521];
+  return Buffer.concat([
+    Buffer.from("\x89PNG\r\n\x1a\n", "latin1"),
+    chunk("IHDR", Buffer.concat([number(size), number(size), Buffer.from([4, 3, 0, 0, 0])])), // 4 bits a pixel, by colour table
+    chunk("PLTE", Buffer.from(colours.join(""), "hex")),
+    chunk("IDAT", Buffer.concat([Buffer.from([0x78, 0x01]), ...blocks, number(b, 2), number(a, 2)])),
+    chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+// what browsers need to put the page on a home screen. There is no service worker: it could keep an old version of the
+// page alive, and a wallet must be up to date
+const icons = [192, 512].map((size) => ({ src: asset(`icon-${size}.png`, icon(size)), sizes: `${size}x${size}` }));
+write(
+  "manifest.webmanifest",
+  JSON.stringify(
+    {
+      name: `Ombre wallet${settings.network === "mainnet" ? "" : ` (${settings.network})`}`,
+      short_name: "Ombre",
+      description: "A wallet for Ombre (OMB) that runs in your browser.",
+      ...{ id: "/", start_url: "/", scope: "/", display: "standalone", lang: "en" },
+      ...{ background_color: "#f6f8f7", theme_color: "#f6f8f7" },
+      icons: ["any", "maskable"].flatMap((purpose) => icons.map((one) => ({ ...one, type: "image/png", purpose }))),
+    },
+    null,
+    2,
+  ) + "\n",
+);
 
 // ------------------------------------------------------------------------------------------- its headers
 
-const policy = {
-  "default-src": "'none'",
-  "script-src": "'self' 'wasm-unsafe-eval'", // no inline scripts, no eval; WebAssembly needs the second word
-  "worker-src": "'self'",
-  "style-src": "'self'",
-  "font-src": "'self'",
-  "img-src": "'self'",
-  "connect-src": nodes.map((node) => node.origin).join(" "), // the page can talk to these nodes and to nothing else
-  "base-uri": "'none'",
-  "form-action": "'none'",
-  "frame-ancestors": "'none'",
-  "require-trusted-types-for": "'script'",
-  "trusted-types": "ombre-worker",
-};
+/** The Content-Security-Policy of a file. A worker follows the one that its own file comes with, not that of the page. */
+const policy = (connect) =>
+  Object.entries({
+    "default-src": "'none'",
+    "script-src": "'self' 'wasm-unsafe-eval'", // no inline scripts, no eval; WebAssembly needs the second word
+    "worker-src": "'self'",
+    "style-src": "'self'",
+    "font-src": "'self'",
+    "img-src": "'self'",
+    "manifest-src": "'self'",
+    "connect-src": connect,
+    "base-uri": "'none'",
+    "form-action": "'none'",
+    "frame-ancestors": "'none'",
+    "require-trusted-types-for": "'script'",
+    "trusted-types": "ombre-worker",
+  })
+    .map(([name, value]) => `${name} ${value}`)
+    .join("; ");
 const everywhere = {
   // no-transform keeps Cloudflare from putting its own scripts into the page (Web Analytics does so by default)
   "Cache-Control": "public, max-age=0, must-revalidate, no-transform",
-  "Content-Security-Policy": Object.entries(policy)
-    .map(([name, value]) => `${name} ${value}`)
-    .join("; "),
+  "Content-Security-Policy": policy(nodes.map((node) => node.origin).join(" ")), // these nodes, and nothing else
   "Cross-Origin-Opener-Policy": "same-origin",
   "Cross-Origin-Resource-Policy": "same-origin",
-  "Permissions-Policy": "camera=(), display-capture=(), geolocation=(), microphone=(), payment=(), usb=()",
+  "Permissions-Policy": "camera=(self), display-capture=(), geolocation=(), microphone=(), payment=(), usb=()",
   "Referrer-Policy": "no-referrer",
   ...(isLocal(site) ? {} : { "Strict-Transport-Security": "max-age=31536000" }),
   "X-Content-Type-Options": "nosniff",
@@ -203,6 +287,17 @@ const headers = [
   "/assets/*",
   "  ! Cache-Control",
   "  Cache-Control: public, max-age=31536000, immutable",
+  "",
+  // the wallet program for people who have added nodes of their own: it may ask any node. Browsers allow plain HTTP only
+  // for one on the same computer
+  freeWorker,
+  "  ! Content-Security-Policy",
+  `  Content-Security-Policy: ${policy("https: http://127.0.0.1:* http://localhost:*")}`,
+  "",
+  // the program that sees the camera's pictures may ask nobody
+  reader,
+  "  ! Content-Security-Policy",
+  `  Content-Security-Policy: ${policy("'none'")}`,
   "",
 ];
 for (const line of headers)
@@ -250,11 +345,12 @@ ${JSON.stringify(
 const port = RESTRICTED_PORT[settings.network];
 for (const node of nodes) {
   if (isLocal(node)) continue;
+  const file = `${node.hostname}${node.port ? `-${node.port}` : ""}.conf`; // one host can have a node for each network
   // nginx keeps such names for all sites of a server together, so each node has its own: a server can have several
   const mark = hash(node.host, "hex").slice(0, 8);
   const certbot = `certbot adds the HTTPS part${node.port ? `; give it --https-port ${node.port}` : ""}.`;
   give(
-    `nginx-${node.hostname}.conf`,
+    `nginx-${file}`,
     `# nginx for the node at ${node.origin}: docs/HOSTING.md, step 3.
 # ${certbot}
 # Every client gets 20 requests a second and may save up 200; an IPv6 client is its /64 network.
@@ -284,7 +380,7 @@ server {
 `,
   );
   give(
-    `ombred-${node.hostname}.conf`,
+    `ombred-${file}`,
     `# ombred for the node at ${node.origin}: docs/HOSTING.md, step 2. Only nginx, on the same machine, reaches this port.
 ${settings.network === "mainnet" ? "" : `${settings.network}=1\n`}rpc-restricted-bind-ip=127.0.0.1
 rpc-restricted-bind-port=${port}

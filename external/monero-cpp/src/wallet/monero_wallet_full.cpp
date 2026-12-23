@@ -248,6 +248,7 @@ namespace monero {
     tx->m_relay = true;
     tx->m_is_double_spend_seen = ppd.m_double_spend_seen;
     tx->m_num_confirmations = 0;
+    tx->m_received_timestamp = pd.m_timestamp; // Ombre: when the wallet first saw it
 
     // construct transfer
     std::shared_ptr<monero_incoming_transfer> incoming_transfer = std::make_shared<monero_incoming_transfer>();
@@ -285,6 +286,7 @@ namespace monero {
     tx->m_relay = true;
     if (!tx->m_is_failed.get() && tx->m_is_relayed.get()) tx->m_is_double_spend_seen = false;  // TODO: test and handle if true
     tx->m_num_confirmations = 0;
+    tx->m_received_timestamp = pd.m_timestamp; // Ombre: when the wallet made it
 
     // construct transfer
     std::shared_ptr<monero_outgoing_transfer> outgoing_transfer = std::make_shared<monero_outgoing_transfer>();

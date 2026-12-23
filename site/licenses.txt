@@ -1,6 +1,6 @@
 This site is Ombre's wallet page, https://sourceforge.net/p/ombre/web-wallet/. Its own code, and what it was made
-from, may be used under the licences below. The npm packages of the wallet worker, with their licences and the
-copyright notices inside their code, are at the end.
+from, may be used under the licences below. The npm packages of the wallet worker and of the QR code reader, with their
+licences and the copyright notices inside their code, are at the end.
 
 ----------------------------------------------------------------------------------------------------
 Ombre's core, Monero's wallet code among it (the wallet's WebAssembly)

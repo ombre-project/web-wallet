@@ -1,6 +1,6 @@
 /** Pieces of the page that its screens share. */
 import { splitAmount } from "./amount";
-import { Child, h, put, write } from "./dom";
+import { Child, h, write } from "./dom";
 import { Problem } from "./session";
 
 // --------------------------------------------------------------------------------------- amounts, addresses, time
@@ -31,6 +31,15 @@ export function money(units: bigint, sign: "" | "+" | "−" = ""): HTMLElement {
 export function code(text: string): HTMLElement {
   return h("code", {}, h("b", {}, text.slice(0, 6)), text.slice(6, -6), h("b", {}, text.slice(-6)));
 }
+
+/** A name that somebody has chosen, for the middle of a sentence. One in letters that run from right to left would take
+ *  what stands beside it along, such as an amount: two characters that nobody sees keep it apart. */
+export const named = (name: string) =>
+  /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/.test(name) ? `\u2068${name}\u2069` : name;
+
+/** Whose an address is that the wallet has itself; `account` is its account there, and `of` how many the wallet has. */
+export const ownText = (account: string, of: number) =>
+  of > 1 ? `Your own account “${named(account)}”.` : "An address of this wallet.";
 
 export const count = (n: number, one: string, many = `${one}s`) => `${number(n)} ${n === 1 ? one : many}`;
 export const number = (n: number) => n.toLocaleString("en-US");
@@ -67,6 +76,8 @@ export function button(label: string, act: () => void, kind = ""): HTMLButtonEle
   return h("button", { type: "button", class: kind, onclick: act }, label);
 }
 
+export const buttons = (...inside: Child[]) => h("div", { class: "buttons" }, ...inside);
+
 /** A button that copies a text and says so. */
 export function copyButton(label: string, text: () => string, kind = ""): HTMLButtonElement {
   const copy = button(
@@ -88,9 +99,30 @@ export function copyButton(label: string, text: () => string, kind = ""): HTMLBu
   return copy;
 }
 
+// --------------------------------------------------------------------------------------- files
+
+/** Hands a file to the browser, which saves it where it saves downloads. */
+export function saveFile(name: string, data: BlobPart, type = "application/octet-stream"): void {
+  const address = URL.createObjectURL(new Blob([data], { type }));
+  const link = h("a", { href: address, download: name });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(address), 60_000);
+}
+
+/** A wallet's name as part of a file's name: letters and digits, of any language. */
+export const fileName = (name: string) =>
+  name
+    .normalize("NFC")
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, "-")
+    .replace(/^-|-$/g, "") || "ombre-wallet";
+
 // --------------------------------------------------------------------------------------- forms
 
-export interface Field<I extends HTMLInputElement | HTMLTextAreaElement = HTMLInputElement> {
+type Input = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+
+export interface Field<I extends Input = HTMLInputElement> {
   row: HTMLElement;
   input: I;
   complain(problem: string): void;
@@ -99,11 +131,7 @@ export interface Field<I extends HTMLInputElement | HTMLTextAreaElement = HTMLIn
 let fields = 0;
 
 /** A labelled input with an explanation under it and a place for what is wrong with it. */
-export function field<I extends HTMLInputElement | HTMLTextAreaElement>(
-  label: string,
-  input: I,
-  hint: Child = null,
-): Field<I> {
+export function field<I extends Input>(label: string, input: I, hint: Child = null): Field<I> {
   const id = `field-${++fields}`;
   const explanation = hint ? h("p", { class: "hint", id: `${id}-hint` }, hint) : null;
   const problem = h("p", { class: "problem", id: `${id}-problem` });
@@ -122,6 +150,11 @@ export function field<I extends HTMLInputElement | HTMLTextAreaElement>(
   };
 }
 
+/** A list to choose one of: `options` are pairs of a value and what people read. */
+export function choice(options: [value: string, text: string][], chosen: string): HTMLSelectElement {
+  return h("select", {}, ...options.map(([value, text]) => h("option", { value, selected: value === chosen }, text)));
+}
+
 /** What is wrong with one field of a form. */
 export class Wrong extends Problem {
   constructor(
@@ -134,7 +167,7 @@ export class Wrong extends Problem {
 
 /** A form that does one thing. While it runs, the form waits and its button says what is going on (`say` changes that);
  *  a problem is said at its field, or above the button. style.css knows two classes for forms that are not a screen's
- *  main purpose, "aside" and "danger". */
+ *  main purpose, "aside" (see aside()) and "danger". */
 export function form(
   rows: Child[],
   send: string,
@@ -170,6 +203,19 @@ export function form(
     }
   });
   return whole;
+}
+
+/** A form that is not the main purpose of its screen. */
+export function aside(...given: Parameters<typeof form>): HTMLFormElement {
+  const one = form(...given);
+  one.className = "aside";
+  return one;
+}
+
+/** A part of a screen that is folded away until somebody opens it; `hint` says what it is for. */
+export function fold(title: string, hint: string, ...inside: Child[]): HTMLDetailsElement {
+  const about = hint ? h("span", { class: "hint" }, hint) : null;
+  return h("details", { class: "fold" }, h("summary", {}, h("span", {}, title), about), h("div", {}, ...inside));
 }
 
 /** The wallet's name beside its password, for programs that keep passwords; people do not see it. */
@@ -209,7 +255,7 @@ export function newPasswordFields(label: string): { rows: HTMLElement[]; read():
 export function newWalletFields(name: string): { rows: HTMLElement[]; read(): { name: string; password: string } } {
   const title = field(
     "Name",
-    h("input", { type: "text", value: name, maxLength: 40, autocomplete: "username", spellcheck: false }),
+    h("input", { type: "text", value: name, maxLength: 40, dir: "auto", autocomplete: "username", spellcheck: false }),
     "Only for you, to tell your wallets apart in this browser.",
   );
   const password = newPasswordFields("Password");
@@ -252,5 +298,3 @@ export class Band {
     }
   }
 }
-
-export { put };

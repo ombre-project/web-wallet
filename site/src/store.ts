@@ -10,6 +10,8 @@ export interface Info {
   network: string;
   created: number; // ms since 1970
   saved: number;
+  backup?: number; // when it was last saved to a file, in ms since 1970
+  unreminded?: number; // when the person wanted to hear of that another time, in ms since 1970
 }
 
 export interface Files {

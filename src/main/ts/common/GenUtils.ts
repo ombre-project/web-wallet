@@ -1410,11 +1410,14 @@ export default class GenUtils {
    * Replace big integers (16 or more consecutive digits) with strings in order
    * to preserve numeric precision.
    * 
+   * Ombre: strings are read whole and stay as they are. A label or a note can hold anything, also what looks like a
+   * number after a quote and a colon, and changing that broke the JSON.
+   *
    * @param {string} str is the string to be modified
    * @return {string} the modified string with big numbers converted to strings
    */
   static stringifyBigInts(str) {
-    return str.replace(/("[^"]*"\s*:\s*)(\d{16,})/g, '$1"$2"');
+    return str.replace(/("[^"\\]*(?:\\.[^"\\]*)*")(?:(\s*:\s*)(\d{16,}))?/g, (_, text, colon, digits) => digits ? text + colon + '"' + digits + '"' : text);
   }
   
   /**

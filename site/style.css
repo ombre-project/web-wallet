@@ -1,6 +1,7 @@
 /* Ombre's wallet page. The colours are those of cloth and three old dyes: indigo for the page, madder for what goes
    wrong, weld for the test network. The one ornament is the band at the top, a strip dyed from pale to dark, and it
-   shows how much of the chain the wallet has scanned. */
+   shows how much of the chain the wallet has scanned. Each colour has a light and a dark side: the browser takes the one
+   that color-scheme says, which follows the device unless somebody has chosen one (data-theme). */
 
 /* Atkinson Hyperlegible, made to keep 0 and O, 1, l and I apart: people compare addresses and copy words here. */
 @font-face { font-family: "Hyperlegible"; font-weight: 400; font-display: swap; src: url("{{TEXT}}") format("woff2"); }
@@ -9,36 +10,21 @@
 
 :root {
   color-scheme: light dark;
-  --cloth: #f6f8f7;
-  --sheet: #ffffff;
-  --ink: #17264a;
-  --soft: #51607c;
-  --line: #b9c6d6;
-  --dye: #17264a;
-  --pale: #d3deea;
-  --press: #2d4a80;
-  --madder: #9c3227;
-  --weld: #f3e3a4;
-  --weld-ink: #4c3c05;
-  --focus: #b8860b;
+  --cloth: light-dark(#f6f8f7, #101a30);
+  --sheet: light-dark(#ffffff, #17233e);
+  --ink: light-dark(#17264a, #e7eef6);
+  --soft: light-dark(#51607c, #a9b8cd);
+  --line: light-dark(#b9c6d6, #3c4e70);
+  --dye: light-dark(#17264a, #cfdeef);
+  --pale: light-dark(#d3deea, #25365a);
+  --press: light-dark(#2d4a80, #a9c2e2);
+  --madder: light-dark(#9c3227, #ff9d8c);
+  --weld: light-dark(#f3e3a4, #4a3f12);
+  --weld-ink: light-dark(#4c3c05, #f3e3a4);
+  --focus: light-dark(#b8860b, #e5c55a);
 }
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --cloth: #101a30;
-    --sheet: #17233e;
-    --ink: #e7eef6;
-    --soft: #a9b8cd;
-    --line: #3c4e70;
-    --dye: #cfdeef;
-    --pale: #25365a;
-    --press: #a9c2e2;
-    --madder: #ff9d8c;
-    --weld: #4a3f12;
-    --weld-ink: #f3e3a4;
-    --focus: #e5c55a;
-  }
-}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -57,8 +43,8 @@ body {
 .band i { flex: 1; background: var(--pale); opacity: .45; }
 .band .dyed { background: color-mix(in oklab, var(--dye) calc(var(--shade) * 100%), var(--pale)); opacity: 1; }
 
-.top { display: flex; align-items: center; justify-content: space-between; min-height: 3.5rem; }
-.brand { margin: 0; font-weight: 600; }
+.top { display: flex; align-items: center; gap: .75rem; min-height: 3.5rem; }
+.brand { flex: 1; margin: 0; font-weight: 600; }
 main p, footer p { max-width: 36rem; }
 .testnet { padding: .5rem .75rem; background: var(--weld); color: var(--weld-ink); }
 .notice:empty { display: none; }
@@ -67,13 +53,14 @@ main { padding-block: 1rem 3rem; }
 h1 { margin: 1rem 0 .75rem; font-size: 1.75rem; font-weight: 600; line-height: 1.2; text-wrap: balance; }
 h1:focus, h2:focus { outline: none; }
 h2 { margin: 2.25rem 0 .5rem; font-size: 1.1875rem; font-weight: 600; line-height: 1.3; }
+h3 { margin: 1.75rem 0 .5rem; font-size: 1rem; font-weight: 600; }
 p { margin: 0 0 .875rem; }
 .lead { font-size: 1.1875rem; }
 .hint, .status { color: var(--soft); }
 .hint { font-size: .9375rem; }
 .hint em { display: block; font-style: normal; color: var(--ink); }
 .problem { color: var(--madder); font-weight: 600; }
-.problem:empty, .hint:empty { display: none; }
+:is(.problem, .hint, [role="status"]):empty { display: none; }
 a { color: inherit; }
 footer { padding-block: 1rem 2rem; border-top: 1px solid var(--line); color: var(--soft); font-size: .9375rem; }
 .unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -96,6 +83,8 @@ button.main { border-color: var(--dye); background: var(--dye); color: var(--clo
 button.main:hover { border-color: var(--press); background: var(--press); }
 .aside button.main { border-color: var(--soft); background: none; color: inherit; font-weight: 400; }
 .aside button.main:hover { border-color: var(--ink); background: var(--sheet); }
+.reminder { margin: 1rem 0 0; color: var(--soft); }
+.reminder button { min-height: 0; padding-block: 0; margin-right: .75rem; }
 button.danger, .danger button.main { border-color: var(--madder); background: none; color: var(--madder); font-weight: 400; }
 button.quiet { padding-inline: 0; border-color: transparent; text-decoration: underline; text-underline-offset: .2em; }
 button.quiet:hover { background: none; }
@@ -125,7 +114,7 @@ label, legend { display: block; padding: 0; font-weight: 600; }
   font: inherit;
 }
 .field :is(textarea, .amount) { font-family: "Hyperlegible Mono", ui-monospace, monospace; }
-textarea { resize: vertical; field-sizing: content; min-height: 5.75rem; }
+textarea { resize: vertical; field-sizing: content; }
 .field .seed { min-height: 9.5rem; }
 [type="file"] { margin-top: .5rem; font: inherit; max-width: 100%; }
 [aria-invalid] { border-color: var(--madder); outline: 1px solid var(--madder); }
@@ -138,7 +127,16 @@ textarea { resize: vertical; field-sizing: content; min-height: 5.75rem; }
 .choice .hint { display: block; }
 .choice .field { display: none; margin: .5rem 0 0 1.75rem; }
 .choice.chosen .field { display: block; }
-.field select { width: auto; min-width: 12rem; }
+.field select { width: auto; min-width: 12rem; max-width: 100%; }
+
+/* A part that is folded away; its line says what it is for */
+.fold { border-block: 1px solid var(--line); }
+.fold + .fold { margin-top: -1px; }
+.fold > summary { padding-block: .75rem; font-weight: 600; }
+.fold > summary .hint { display: block; margin-left: 1.125rem; font-weight: 400; }
+.fold > div { padding-bottom: 1.25rem; }
+.fold > div > :first-child { margin-top: .25rem; }
+.fold .fold, form .fold { margin-block: 1.25rem; }
 
 /* -------------------------------------------------------------------------------------- before a wallet is open */
 
@@ -146,6 +144,7 @@ textarea { resize: vertical; field-sizing: content; min-height: 5.75rem; }
 .wallets li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-block: .875rem; border-bottom: 1px solid var(--line); }
 .wallets strong, .wallets .hint { display: block; font-weight: 600; }
 .wallets .hint { font-weight: 400; }
+:is(.wallets li > div, .codes li > span, .history .what) { overflow-wrap: anywhere; } /* names and notes of any length */
 .ways { display: flex; flex-direction: column; align-items: flex-start; gap: .75rem; margin-block: 1.5rem 2.5rem; }
 main > details { border-top: 1px solid var(--line); padding-top: 1rem; }
 main > details p { margin-top: .75rem; }
@@ -157,11 +156,15 @@ main > details p { margin-top: .75rem; }
 /* -------------------------------------------------------------------------------------- the open wallet */
 
 .name { margin-bottom: 0; font-size: 1.1875rem; }
+.account { margin-block: .5rem; }
+.account label { display: inline; margin-right: .5rem; color: var(--soft); font-weight: 400; }
+.account select { display: inline-block; width: auto; max-width: 100%; min-height: 2.25rem; margin: 0; padding-block: .25rem; }
 .money { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .group + .group { margin-left: .2em; }
 .zeros, .unit { color: var(--soft); font-weight: 400; }
 .balance { margin: 0 0 .25rem; font-size: clamp(1.75rem, 8.5vw, 3rem); font-weight: 600; line-height: 1.15; letter-spacing: -.01em; }
-.balance .rest { font-size: .7em; }
+.balance .money { white-space: normal; }
+.balance .rest { display: inline-block; font-size: .7em; } /* on a line of its own if the balance is that large */
 .balance .unit { font-size: .5em; letter-spacing: 0; }
 .balance + p { min-height: 1.5em; margin-bottom: 0; } /* its place, also while it is empty: what is below stays put */
 .status { margin-top: .5rem; font-variant-numeric: tabular-nums; }
@@ -176,8 +179,24 @@ code { font: 400 .9375em/1.55 "Hyperlegible Mono", ui-monospace, monospace; over
 code b { font-weight: 400; background: var(--pale); }
 p.address { margin-block: .5rem 1rem; font-size: 1.1875rem; }
 .codes { margin: 1.5rem 0; padding: 0; list-style: none; }
-.codes li { display: grid; grid-template-columns: 1fr auto; gap: .25rem 1rem; align-items: center; padding-block: .75rem; border-top: 1px solid var(--line); }
+.codes li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .25rem 1rem; align-items: center; padding-block: .75rem; border-top: 1px solid var(--line); }
 .codes span { grid-column: 1 / -1; font-weight: 600; }
+.codes .money span { font-weight: inherit; }
+.codes :is(.buttons, form, .below) { grid-column: 1 / -1; margin-block: .25rem 0; }
+.below:empty { display: none; }
+.codes button { min-height: 2.25rem; padding-block: .25rem; }
+
+.qr { display: block; max-width: 100%; height: auto; margin-block: 1rem; }
+.scan { margin-top: .75rem; }
+.scan video { display: block; width: 100%; max-height: 24rem; margin-bottom: .75rem; background: #000; object-fit: cover; }
+.receiver { margin-block: 1.5rem; padding-top: .25rem; border-top: 1px solid var(--line); }
+
+.nodes { margin: 1rem 0; padding: 0; list-style: none; }
+.nodes li { padding-block: .75rem; border-top: 1px solid var(--line); }
+.nodes em { font-style: normal; font-weight: 400; color: var(--soft); }
+.nodes .hint { display: block; }
+.nodes .buttons { margin-block: .5rem 0; }
+.nodes button { min-height: 2.25rem; padding-block: .25rem; }
 
 dl { margin: 1rem 0; }
 dl > div { padding-block: .625rem; border-top: 1px solid var(--line); }
@@ -189,13 +208,19 @@ dd button { min-height: 2.25rem; margin: .5rem 1rem .25rem 0; padding-block: .25
 .history { margin: 0; padding: 0; list-style: none; }
 .history li { border-bottom: 1px solid var(--line); }
 .history summary { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .125rem 1rem; padding-block: .75rem; list-style: none; }
-.history .what { flex: 1 1 14rem; }
-.history summary::-webkit-details-marker { display: none; }
-.history .what { font-weight: 600; }
-.history .hint { display: block; font-weight: 400; }
+.history .what { flex: 1 1 14rem; font-weight: 600; }
+.fold + .history { border-top: 0; }
+.history :is(.hint, .written) { display: block; font-weight: 400; }
+.history .written { white-space: pre-line; text-align: left; } /* in its column, whichever way its letters run */
+.history form { margin: 0 0 1.25rem 1rem; }
+.field .note { min-height: 4rem; font-family: inherit; }
 .history dl { margin: 0 0 1rem 1rem; }
 .history s { color: var(--soft); }
 
+@media (min-width: 40rem) {
+  .fold > div { margin-left: 1.125rem; }
+  .pair { display: grid; grid-template-columns: auto 1fr; gap: 0 1.25rem; align-items: end; }
+}
 @media (max-width: 30rem) {
   body { font-size: 1rem; }
   nav { justify-content: space-between; gap: 0 .5rem; }

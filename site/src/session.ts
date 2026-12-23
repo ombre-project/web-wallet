@@ -11,22 +11,28 @@ export class Problem extends Error {
   constructor(
     text: string,
     readonly about: About = "",
+    readonly receiver = 0, // which one of a payment it is about
   ) {
     super(text);
   }
 }
 
-// The site's headers let Chromium start only workers whose address a policy approved (require-trusted-types-for). This
-// is the only policy that they allow, and it approves the site's own worker file only.
+// The site's headers let a page start only workers whose address a policy approved (require-trusted-types-for). This is
+// the only policy that they allow, and it approves the site's own worker files only.
 interface Policies {
   createPolicy(name: string, rules: { createScriptURL(url: string): string }): { createScriptURL(url: string): string };
 }
 const policy = (window as unknown as { trustedTypes?: Policies }).trustedTypes?.createPolicy("ombre-worker", {
   createScriptURL(url) {
-    if (url !== site.worker) throw new TypeError(`${url} is not the wallet worker`);
+    if (![site.worker, site.freeWorker, site.reader].includes(url))
+      throw new TypeError(`${url} is no worker of this page`);
     return url;
   },
 });
+
+/** Starts one of the site's worker files. */
+export const startWorker = (url: string, name: string) =>
+  new Worker(policy ? policy.createScriptURL(url) : url, { name });
 
 export class Session {
   private readonly worker: Worker;
@@ -34,15 +40,20 @@ export class Session {
   private next = 1;
   private over = ""; // why the session ended, once it has
 
-  /** `changed` gets every change of the open wallet's state; `failed` learns that the worker stopped by itself. */
-  constructor(changed: (change: Partial<State>) => void, failed: (why: string) => void) {
-    this.worker = new Worker(policy ? policy.createScriptURL(site.worker) : site.worker, { name: "ombre-wallet" });
+  /** `free`: the worker may ask any node, not only the site's own. `changed` gets every change of the open wallet's state;
+   *  `failed` learns that the worker stopped by itself. */
+  constructor(
+    readonly free: boolean,
+    changed: (change: Partial<State>) => void,
+    failed: (why: string) => void,
+  ) {
+    this.worker = startWorker(free ? site.freeWorker : site.worker, "ombre-wallet");
     this.worker.onmessage = ({ data }: MessageEvent<FromWorker>) => {
       if (this.over) return; // sent before the worker ended
       if ("state" in data) return changed(data.state);
       const call = this.waiting.get(data.id);
       this.waiting.delete(data.id);
-      if ("problem" in data) call?.reject(new Problem(data.problem, data.about));
+      if ("problem" in data) call?.reject(new Problem(data.problem, data.about, data.receiver));
       else call?.resolve(data.answer);
     };
     this.worker.onerror = (event) => {

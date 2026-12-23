@@ -27,17 +27,29 @@
 import sys
 if sys.version_info < (3, 15):
     sys.exit(f"This script needs Python 3.15 or newer; this is Python {sys.version.split()[0]}.")
-import argparse, importlib.util, json, shutil, socket, subprocess, time
+import argparse, importlib.util, json, random, shutil, socket, subprocess, time
 import urllib.request
 from pathlib import Path
 
 CHAIN = Path("build/testnet-chain")
 
 
+given: set[int] = set()                             # the ports of free_port() so far
+
+
 def free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+    """A free port of 127.0.0.1, another one every time. It is below those that Linux gives to outgoing connections
+    (32768 and up): one of them could take it before the program that it is for."""
+    for port in random.sample(range(21_000, 29_000), 1_000):
+        with socket.socket() as s:
+            try:
+                s.bind(("127.0.0.1", port))
+            except OSError:
+                continue
+        if port not in given:
+            given.add(port)
+            return port
+    raise RuntimeError("no free port between 21000 and 29000")
 
 
 def load_block1(ombre: Path):
@@ -189,6 +201,8 @@ class Wallet(Program):
                          folder / "ombre-wallet-rpc.log")
 
     def rpc(self, method: str, params=None):
+        if method == "transfer":            # by itself it looks at the chain every 20 seconds only, and would not know
+            json_rpc(self.url, "refresh")   # that its coins can be spent again
         return json_rpc(self.url, method, params)
 
     def __enter__(self):

@@ -145,11 +145,13 @@ class Browser:
 
 FIND = """
 (() => {
-  const visible = (e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== "hidden";
+  // what is folded away has a place in the page, but nobody sees it
+  const visible = (e) => e.getClientRects().length > 0 && e.checkVisibility({ visibilityProperty: true });
   const text = (e) => (e.innerText || e.textContent || "").trim().replace(/\\s+/g, " ");
   window.__find = (kind, name) => {
     if (kind === "field") {
-      const label = [...document.querySelectorAll("label, summary")].filter(visible).find((l) => text(l).startsWith(name));
+      const all = [...document.querySelectorAll("label, summary")].filter(visible);
+      const label = all.find((l) => text(l) === name) ?? all.find((l) => text(l).startsWith(name));
       return label && (label.htmlFor ? document.getElementById(label.htmlFor) : label.querySelector("input") ?? label);
     }
     const all = [...document.querySelectorAll("button, a, summary")].filter(visible);
@@ -165,6 +167,7 @@ class Page:
         self.sessions = {session: "page"}  # and the page's workers
         self.requests: list[dict] = []  # {"url", "method", "from", "id", "failed"}
         self.console: list[str] = []
+        self.scripts: list[queue.SimpleQueue] = []  # the answers to worker_script, one for every worker
         self.violations: list[str] = []
         self.dialogs: list[str] = []
         self.closed = False
@@ -206,7 +209,8 @@ class Page:
             for name in ("Runtime.enable", "Log.enable", "Network.enable", "Audits.enable"):
                 self.browser.post(name, {}, child)
             if self.browser.worker_script:
-                self.browser.post("Runtime.evaluate", {"expression": self.browser.worker_script}, child)
+                script = {"expression": self.browser.worker_script}
+                self.scripts.append(self.browser.post("Runtime.evaluate", script, child))
             self.browser.post("Runtime.runIfWaitingForDebugger", {}, child)
         elif method == "Network.requestWillBeSent":
             self.requests.append(
@@ -282,6 +286,19 @@ class Page:
         """What the page shows, as text."""
         return self.run("document.body.innerText") or ""
 
+    def state(self) -> str:
+        """What to say of the page when a check fails: what it complains of, what broke in it, and what it shows."""
+        told = "[...document.querySelectorAll('[role=alert], .problem, .status')].map(e => e.innerText.trim())"
+        told = self.run(f"[...new Set({told})].filter(Boolean)")
+        broken = [line for line in self.console if " exception: " in line]
+        for box in self.scripts:
+            answer = {} if box.empty() else box.get()
+            if wrong := answer.get("error") or answer.get("result", {}).get("exceptionDetails"):
+                why = wrong.get("exception", {}).get("description") or wrong
+                broken.append(f"the check's own script for a worker: {why}")
+        parts = [f"It says {told}. " if told else "", f"Broken: {broken[:3]}. " if broken else ""]
+        return f"{''.join(parts)}The page shows: {self.text()[:700]!r}"
+
     def wait(self, condition: str, what: str, seconds: float = 60):
         """Waits until a JavaScript expression is true in the page, and returns its value."""
         end = time.monotonic() + seconds
@@ -291,7 +308,7 @@ class Page:
             ):
                 return value
             if time.monotonic() > end:
-                raise BrowserError(f"after {seconds:g} s: no {what}. The page shows: {self.text()[:700]!r}")
+                raise BrowserError(f"after {seconds:g} s: no {what}. {self.state()}")
             time.sleep(0.1)
 
     def wait_text(self, text: str, seconds: float = 60) -> None:
@@ -303,7 +320,9 @@ class Page:
         place = f"""(async (e) => {{
           e.scrollIntoView({{ block: "center", behavior: "instant" }});
           await new Promise((next) => requestAnimationFrame(() => requestAnimationFrame(next)));
-          const r = e.getClientRects()[0], x = r.x + r.width / 2, y = r.y + r.height / 2;
+          const r = e.getClientRects()[0];
+          if (!r) return null; // the page has just drawn it anew
+          const x = r.x + r.width / 2, y = r.y + r.height / 2;
           if (!e.contains(document.elementFromPoint(x, y))) return null;
           window.__pressed = false;
           e.addEventListener("click", () => {{ window.__pressed = true; }}, {{ once: true, capture: true }});

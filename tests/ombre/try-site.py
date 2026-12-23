@@ -73,6 +73,7 @@ def main() -> int:
             )
             for wallet in record["wallets"][:2]:
                 print(f"  {wallet['total'] // c45.COIN:,} OMB\n  {words.seed(bytes.fromhex(wallet['spend_secret']))}\n")
+            print(f"To try a node of your own (Settings, Nodes), add  http://localhost:{daemon.restricted_port}\n")
             print(f"A new block comes every {args.block_time:g} seconds. Blocks so far: {daemon.height()}", flush=True)
             try:
                 while True:

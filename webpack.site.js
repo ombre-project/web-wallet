@@ -3,14 +3,16 @@
 // Bundles the wallet page of site/ into build/site-parts, for bin/make_site.mjs:
 //   app.js        the page; it holds nothing of the library or of node_modules
 //   worker.js     the wallet, which the page runs in a worker: site/src/worker.ts, the library and its WebAssembly
+//   reader.js     reads QR codes in the camera's pictures, in a worker of its own: site/src/reader.ts and the package qr
 //   packages.txt  the npm packages in worker.js, with their licences
 //   notices.txt   the copyright notices inside their code, which the bundle leaves out
-//   version.txt   the commit that the two are made from
+//   packages-reader.txt and notices-reader.txt, the same for reader.js
+//   version.txt   the commit that all of them are made from
 const fs = require("fs");
 const path = require("path");
 const { execFileSync } = require("child_process");
 const { sources } = require("webpack");
-const TerserPlugin = require("terser-webpack-plugin"); // webpack's own minimizer, set up as webpack does it
+const TerserPlugin = require("terser-webpack-plugin");
 const configBase = require("./webpack.base.js");
 
 const output = path.resolve(__dirname, "build/site-parts");
@@ -27,7 +29,20 @@ function version() {
   }
 }
 
+class WriteVersion {
+  apply(compiler) {
+    compiler.hooks.thisCompilation.tap("WriteVersion", (compilation) => {
+      compilation.hooks.processAssets.tap("WriteVersion", () =>
+        compilation.emitAsset("version.txt", new sources.RawSource(version() + "\n")),
+      );
+    });
+  }
+}
+
 class WritePackages {
+  constructor(file) {
+    this.file = file;
+  }
   apply(compiler) {
     compiler.hooks.compilation.tap("WritePackages", (compilation) => {
       compilation.hooks.processAssets.tap("WritePackages", () => {
@@ -51,12 +66,18 @@ class WritePackages {
           .sort(([a], [b]) => (a < b ? -1 : 1))
           .map(([name, text]) => `${"-".repeat(100)}\n${name}\n\n${text}\n`)
           .join("\n");
-        compilation.emitAsset("packages.txt", new sources.RawSource(all));
-        compilation.emitAsset("version.txt", new sources.RawSource(version() + "\n"));
+        compilation.emitAsset(this.file, new sources.RawSource(all));
       });
     });
   }
 }
+
+/** Terser, webpack's own minimizer; it writes the copyright notices that it finds into `notices`. */
+const minimizer = (notices) =>
+  new TerserPlugin({
+    terserOptions: { compress: { passes: 2 } },
+    extractComments: { filename: notices, banner: "The licences of what is in here: /licenses.txt" },
+  });
 
 const page = {
   name: "Ombre's wallet page",
@@ -70,6 +91,17 @@ const page = {
     ],
   },
   resolve: { extensions: [".ts"], modules: [] },
+  plugins: [new WriteVersion()],
+};
+
+const reader = {
+  ...page,
+  name: "Ombre's QR code reader",
+  entry: "./site/src/reader.ts",
+  output: { path: output, filename: "reader.js", compareBeforeEmit: false },
+  resolve: { extensions: [".ts", ".js"], modules: ["node_modules"] },
+  plugins: [new WritePackages("packages-reader.txt")],
+  optimization: { minimizer: [minimizer("notices-reader.txt")] },
 };
 
 // The library's own settings, without the browser stand-ins for Node.js's crypto, fs, http and https: the wallet's
@@ -91,17 +123,10 @@ const worker = Object.assign({}, configBase, {
   output: { path: output, filename: "worker.js", compareBeforeEmit: false },
   module: { rules: libraryRules },
   resolve: { ...configBase.resolve, alias: { fs: false, crypto: false, http: noAgents, https: noAgents } },
-  plugins: [...configBase.plugins, new WritePackages()],
-  optimization: {
-    minimizer: [
-      new TerserPlugin({
-        terserOptions: { compress: { passes: 2 } },
-        extractComments: { filename: "notices.txt", banner: "The licences of what is in here: /licenses.txt" },
-      }),
-    ],
-  },
+  plugins: [...configBase.plugins, new WritePackages("packages.txt")],
+  optimization: { minimizer: [minimizer("notices.txt")] },
   devtool: false,
   performance: { hints: false },
 });
 
-module.exports = [page, worker];
+module.exports = [page, reader, worker];

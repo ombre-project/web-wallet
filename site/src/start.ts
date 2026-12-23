@@ -1,5 +1,6 @@
 /** The screens before a wallet is open: the wallets of this browser, a new one, one from its 25 words or its files. */
 import type { App, Screen } from "./app";
+import { readBackup } from "./backup";
 import { site } from "./config";
 import { h, put } from "./dom";
 import {
@@ -9,6 +10,7 @@ import {
   form,
   forPasswordManagers,
   isShort,
+  named,
   newPasswordFields,
   newWalletFields,
   number,
@@ -53,7 +55,7 @@ export async function startScreen(app: App): Promise<Screen> {
       { class: "ways" },
       button("Create a new wallet", () => app.show(createScreen(app)), wallets.length ? "" : "main"),
       button("Restore a wallet from its 25 words", () => app.show(restoreScreen(app))),
-      button("Open wallet files", () => app.show(filesScreen(app))),
+      button("Open a backup or wallet files", () => app.show(filesScreen(app))),
     ),
     h(
       "details",
@@ -72,7 +74,7 @@ export async function startScreen(app: App): Promise<Screen> {
       h(
         "p",
         {},
-        "This browser can lose the wallet: when you clear its data, or when a browser removes the data of sites that you have not visited for a while. The 25 words bring it back.",
+        "This browser can lose the wallet: when you clear its data, or when a browser removes the data of sites that you have not visited for a while. The 25 words or a backup file bring it back.",
       ),
     ),
   );
@@ -244,7 +246,7 @@ export function restoreScreen(app: App): Screen {
 }
 
 export function filesScreen(app: App): Screen {
-  const keys = field("Keys file", h("input", { type: "file" }), "Its name ends in .keys.");
+  const keys = field("Keys file or backup file", h("input", { type: "file" }), "Its name ends in .keys or .ombre.");
   const cache = field(
     "Wallet file (you can leave this out)",
     h("input", { type: "file" }),
@@ -252,7 +254,16 @@ export function filesScreen(app: App): Screen {
   );
   const name = field(
     "Name",
-    h("input", { type: "text", value: app.freeName(), maxLength: 40, spellcheck: false, autocomplete: "username" }),
+    h("input", {
+      ...{
+        type: "text",
+        value: app.freeName(),
+        maxLength: 40,
+        dir: "auto",
+        spellcheck: false,
+        autocomplete: "username",
+      },
+    }),
   );
   const password = field(
     "Password",
@@ -265,16 +276,50 @@ export function filesScreen(app: App): Screen {
     if (!isShort(password.input.value)) more.hidden = true;
   });
   const read = async (file: File) => new Uint8Array(await file.arrayBuffer());
+
+  // a backup file says what is in it
+  const said = h("p", { role: "status" });
+  const open = async () => {
+    const [file] = keys.input.files ?? [];
+    if (!file) throw new Wrong(keys, "Choose the keys file or the backup file.");
+    const bytes = await read(file);
+    try {
+      const backup = await readBackup(bytes);
+      if (!backup) return { keys: bytes, cache: undefined, saved: file.lastModified, backup };
+      if (backup.network !== site.network)
+        throw new Problem(
+          `This backup is of a wallet of Ombre's ${backup.network}. This page is for the ${site.network}.`,
+        );
+      return { keys: backup.keys, cache: backup.cache, saved: Date.parse(backup.exported) || Date.now(), backup };
+    } catch (error) {
+      throw new Wrong(keys, (error as Error).message);
+    }
+  };
+  keys.input.addEventListener("change", async () => {
+    put(said);
+    cache.row.hidden = false;
+    if (!keys.input.files?.length) return;
+    try {
+      const { backup, saved } = await open();
+      if (!backup) return;
+      cache.row.hidden = true;
+      name.input.value = app.freeName(backup.name);
+      const kind = backup.kind === "full" ? "everything" : "only the keys: the wallet scans the chain again";
+      put(said, `A backup of ${named(backup.name)}, saved on ${dayText(saved)}, with ${kind}.`);
+    } catch (error) {
+      keys.complain((error as Error).message);
+    }
+  });
   return screen(
-    title("Open wallet files"),
-    h("p", { class: "lead" }, "Files that this page or Ombre's own wallets made. They stay on this device."),
+    title("Open a backup or wallet files"),
+    h("p", { class: "lead" }, "Files that this page or Ombre's other wallets made. They stay on this device."),
     form(
-      [keys.row, cache.row, name.row, password.row, more],
+      [keys.row, said, cache.row, name.row, password.row, more],
       "Open wallet",
       "Opening the wallet…",
       async (say) => {
-        const [first, second] = [keys.input.files?.[0], cache.input.files?.[0]];
-        if (!first) throw new Wrong(keys, "Choose the keys file.");
+        const files = await open();
+        const second = files.backup ? undefined : cache.input.files?.[0];
         if (!name.input.value.trim()) throw new Wrong(name, "Give the wallet a name.");
         if (isShort(password.input.value) && more.hidden) {
           more.hidden = false;
@@ -288,9 +333,10 @@ export function filesScreen(app: App): Screen {
           "openFiles",
           name.input.value.trim(),
           password.input.value,
-          await read(first),
-          second ? await read(second) : null,
+          files.keys,
+          second ? await read(second) : (files.cache ?? null),
           stronger,
+          files.saved,
         );
         app.opened();
       },
@@ -325,7 +371,7 @@ export function unlockScreen(app: App, wallet: Info): Screen {
     ),
   );
   return screen(
-    title(`Open ${wallet.name}`),
+    title(`Open ${named(wallet.name)}`),
     form(
       [forPasswordManagers(wallet.name), password.row],
       "Open",
@@ -351,11 +397,11 @@ export function unlockScreen(app: App, wallet: Info): Screen {
 function removeScreen(app: App, wallet: Info): Screen {
   const sure = h("input", { type: "checkbox" });
   return screen(
-    title(`Remove ${wallet.name} from this browser`),
+    title(`Remove ${named(wallet.name)} from this browser`),
     h(
       "p",
       { class: "lead" },
-      "The wallet's files in this browser are deleted. Its coins stay on the chain, and only the 25 words, or files that you exported, can reach them.",
+      "The wallet's files in this browser are deleted. Its coins stay on the chain, and only the 25 words or a backup file can reach them.",
     ),
     form(
       [

@@ -633,7 +633,7 @@ static std::string make_uri(const std::string &address, const std::string &payme
     return std::string();
   }
 
-  std::string uri = "monero:" + address;
+  std::string uri = "ombre:" + address; // as Ombre's wallet2::make_uri()
   unsigned int n_fields = 0;
 
   if (amount > 0) {
@@ -673,12 +673,12 @@ std::string monero_utils::get_payment_uri(const monero_tx_config& config, monero
 
 // implementation based on monero-project's wallet2::parse_uri()
 static bool parse_uri(const std::string &uri, std::string &address, monero_network_type network_type, std::string &payment_id, uint64_t &amount, std::string &tx_description, std::string &recipient_name, std::vector<std::string> &unknown_parameters, std::string &error) {
-  if (uri.substr(0, 7) != "monero:") {
-    error = std::string("URI has wrong scheme (expected \"monero:\"): ") + uri;
+  if (uri.substr(0, 6) != "ombre:") {
+    error = std::string("URI has wrong scheme (expected \"ombre:\"): ") + uri;
     return false;
   }
 
-  std::string remainder = uri.substr(7);
+  std::string remainder = uri.substr(6);
   const char *ptr = strchr(remainder.c_str(), '?');
   address = ptr ? remainder.substr(0, ptr-remainder.c_str()) : remainder;
 

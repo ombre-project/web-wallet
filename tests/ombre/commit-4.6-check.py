@@ -217,6 +217,7 @@ def make_site_checks(args) -> None:
             "style-src": "'self'",
             "font-src": "'self'",
             "img-src": "'self'",
+            "manifest-src": "'self'",  # since commit 4.7
             "connect-src": " ".join(settings["nodes"]),
             "base-uri": "'none'",
             "form-action": "'none'",
@@ -282,7 +283,8 @@ def make_site_checks(args) -> None:
         "the node's ombred settings: options that ombred has, the page's address allowed, on this machine only",
         str(options),
     )
-    first, second = ((hosting / f"nginx-{name}.example.org.conf").read_text() for name in ("node", "node2"))
+    names = ("node.example.org", "node2.example.org-8443")  # a port is part of the name since commit 4.7
+    first, second = ((hosting / f"nginx-{name}.conf").read_text() for name in names)
     check(
         "server_name node2.example.org;" in second
         and "proxy_pass http://127.0.0.1:29749;" in second
@@ -517,6 +519,12 @@ class Wallets:
     def balance(self, page) -> str:
         return page.run("document.querySelector('.balance').textContent")
 
+    def settings(self, page, *parts: str) -> None:
+        """Opens parts of the wallet's settings; since commit 4.7 each one is folded away."""
+        page.click("Settings")
+        for part in parts:
+            page.click(part)
+
     def pay(self, page, address: str, units: int | None) -> dict:
         """Fills in a payment and stops where the page asks to check it. Returns what it shows there."""
         page.click("Send")
@@ -526,7 +534,7 @@ class Wallets:
         else:
             page.fill("Amount in OMB", omb(units))
         page.click("Check the payment")
-        page.wait_text("Compare it with the address", 120)
+        page.wait_text("Together", 120)
         rows = page.run(
             "Object.fromEntries([...document.querySelectorAll('section dl > div')].map(e => [e.querySelector('dt').textContent, (e.querySelector('code, .money')).textContent]))"
         )
@@ -820,7 +828,7 @@ def new_wallet(t: Wallets) -> None:
         said,
     )
     t.ready(second)
-    second.click("Settings")
+    t.settings(second, "The 25 words", "Remove this wallet")
     second.fill("Password", "not the password")
     second.click("Show the 25 words")
     refused = t.problem(second)
@@ -918,7 +926,7 @@ def restored_wallets(t: Wallets) -> None:
     page.wait_text("is on its way")
     tx_hash = page.run("document.querySelector('.codes code').textContent")
     t.mine(1, page)
-    page.click("Settings")
+    t.settings(page, "Backup file", "Files for ombre-wallet-cli")
     page.click("Export the wallet files")
     page.click("Save My-wallet.keys")
     page.click("Save My-wallet")
@@ -967,7 +975,7 @@ def restored_wallets(t: Wallets) -> None:
     for name in ("b", "b.keys"):
         shutil.copy(WORK / "wallets" / name, WORK / f"copy-{name}")
     other = t.open()
-    other.click("Open wallet files")
+    other.click("Open a backup or wallet files")
     other.click("Open wallet")
     nothing = t.problem(other)
     refusal = "[...document.querySelectorAll('form > fieldset > .problem')].map(e => e.innerText).find(Boolean)"
@@ -991,7 +999,8 @@ def restored_wallets(t: Wallets) -> None:
     other.click("Open wallet")
     t.ready(other)
     check(
-        nothing == "Choose the keys file." and no_keys == "These are not the files of a wallet, or they are damaged.",
+        nothing.startswith("Choose the keys file")
+        and no_keys == "These are not the files of a wallet, or they are damaged.",
         "without a keys file, or with a file that is none, the page says what is wrong",
         f"{nothing!r}, {no_keys!r}",
     )
@@ -1025,7 +1034,7 @@ def restored_wallets(t: Wallets) -> None:
     late.click("History")
     late.wait("document.querySelector('.history li')", "an entry")
     entries = late.run("[...document.querySelectorAll('.history .what')].map(e => e.firstChild.textContent)")
-    late.click("Settings")
+    t.settings(late, "The 25 words")
     late.fill("Password", PASSWORD)
     late.click("Show the 25 words")
     late.wait_text("Hide them")
@@ -1281,11 +1290,16 @@ LIBRARY = r"""(() => {
   } });
 })()"""
 
-# in the worker: a request that gets no answer is given up after 0.3 to 0.6 s, not after 30 to 60 (HANGING in worker.ts)
-IMPATIENT = """(() => {
-  const every = self.setInterval;
-  self.setInterval = (work, ms, ...more) => every(work, ms === 30_000 ? 300 : ms, ...more);
-})()"""
+
+def sooner(timer: str, ms: int) -> str:
+    """In the worker: setInterval or setTimeout takes `ms` where worker.ts asks for 30 seconds. The real one is looked
+    up when worker.ts calls it: Chromium 153 does not have it yet when a script like this one runs, and 158 does."""
+    real = f"WorkerGlobalScope.prototype.{timer}"
+    return f"self.{timer} = (work, ms, ...more) => {real}.call(self, work, ms === 30_000 ? {ms} : ms, ...more)"
+
+
+# a request that gets no answer is given up after 0.3 to 0.6 s, not after 30 to 60 (HANGING in worker.ts)
+IMPATIENT = sooner("setInterval", 300)
 
 
 def others_and_mishaps(t: Wallets) -> None:
@@ -1363,6 +1377,7 @@ def others_and_mishaps(t: Wallets) -> None:
     page.run_in_worker("__fail = true")
     page.click("Send 1 OMB")
     page.wait("!document.querySelector('section fieldset:disabled')", "an answer")
+    page.wait("!document.querySelector('.status').innerText.startsWith('Up to date')", "the trouble")
     said = page.run("document.querySelector('section').innerText")
     page.run_in_worker("__fail = false")
     nothing = page.run("__ask('commit')")
@@ -1404,7 +1419,7 @@ def others_and_mishaps(t: Wallets) -> None:
         "a wallet that cannot be restored, because an answer got lost, is closed again; the next try works",
         f"{problem!r}, {left} left open",
     )
-    page.click("Settings")
+    t.settings(page, "Remove this wallet")
     page.tick("I have the 25 words")
     t.node.holds.add("/getblocks.bin")
     t.look(page)
@@ -1651,6 +1666,7 @@ def page_checks(args, record: dict, expect) -> None:
                     part(t)
                 for page in t.pages:
                     page.close()
+                browser.worker_script = ""
         for one in (other, live):
             one.shutdown()
             one.server_close()

@@ -2,11 +2,19 @@
  * What the page and its wallet worker say to each other. The page asks for the functions of `Calls` by name; the worker
  * answers each one, and sends the parts of `State` that changed whenever they change.
  */
+import type { Files } from "./store";
 
 export type Network = "mainnet" | "testnet" | "stagenet";
 
 /** What a problem is about, if it is something that the person typed. */
 export type About = "address" | "amount" | "";
+
+/** How much fee a payment offers, in the order of the library's MoneroTxPriority. */
+export const SPEEDS = ["default", "low", "normal", "fast"] as const;
+export type Speed = (typeof SPEEDS)[number];
+
+export const SPENDABLE_AGE = 10; // CRYPTONOTE_DEFAULT_TX_SPENDABLE_AGE: blocks before a payment can be spent
+export const RECEIVERS = 15; // of one payment: wallet2 adds the change, and a transaction has at most 16 outputs
 
 /** The site's settings that the worker needs: the network, and the nodes that it may use, in order. */
 export interface Setup {
@@ -23,10 +31,31 @@ export interface Words {
   height: number; // where a wallet restored from the words can start to scan
 }
 
+/** What other programs need to watch this wallet, but not to spend from it. */
+export interface Keys {
+  address: string;
+  privateView: string;
+  publicView: string;
+  publicSpend: string;
+  height: number;
+}
+
+/** What a node says of itself, or why it cannot be used. */
+export interface Report {
+  height: number;
+  problem: string;
+}
+
+/** One receiver of a payment; an amount of null is everything that is unlocked, for a single receiver only. */
+export interface Part {
+  address: string;
+  amount: bigint | null;
+}
+
 /** Transactions that are signed and wait for the person's word before they go to the node. */
 export interface Prepared {
-  address: string;
-  amount: bigint;
+  to: { address: string; amount: bigint; account: string }[]; // account: the name of the wallet's own account there, or ""
+  amount: bigint; // of all receivers together
   fee: bigint;
   count: number; // of transactions; large amounts in small pieces need several
 }
@@ -43,36 +72,72 @@ export interface Calls {
   keep(): void;
   look(): void; // whether there is something new, now
   restore(name: string, password: string, words: string, from: From): void;
-  openFiles(name: string, password: string, keys: Uint8Array, cache: Uint8Array | null, stronger: string): void; // a new password, or ""
+  // a new password, or "", and when the files were saved, in ms since 1970
+  openFiles(
+    name: string,
+    password: string,
+    keys: Uint8Array,
+    cache: Uint8Array | null,
+    stronger: string,
+    saved: number,
+  ): void;
   open(id: string, password: string): void;
-  prepare(address: string, amount: bigint | null): Prepared; // null: everything that is unlocked
-  commit(): Sent;
+  prepare(parts: Part[], speed: Speed): Prepared;
+  commit(note?: string): Sent; // the person's note on the payment
   discard(): void;
   newAddress(label: string): void;
+  nameAddress(index: number, label: string): void;
+  withPaymentId(id: string): { address: string; id: string }; // "" for a random one
+  newAccount(label: string): void;
+  nameAccount(index: number, label: string): void;
+  chooseAccount(index: number): void;
+  writeNote(hash: string, note: string): void;
   words(password: string): Words;
-  files(): { keys: Uint8Array; cache: Uint8Array };
+  keys(password: string): Keys;
+  changePassword(old: string, next: string): void;
+  rename(name: string): void;
+  files(): Files;
+  noteBackup(saved: boolean): void; // saved to a file, or: remind the person of that another time
+  useNodes(nodes: string[]): void;
+  nextNode(): void;
+  survey(node: string): Report;
+  rescanSpent(): bigint; // by how much the balance changed
+  rescanChain(from: number): void;
   remove(): void;
   close(): void;
 }
 
+export interface Account {
+  index: number;
+  name: string;
+  address: string; // its main one
+  balance: bigint;
+  unlocked: bigint;
+}
+
 export interface Address {
-  index: number; // 0 is the wallet's main address
+  index: number; // 0 is the account's main address
   address: string;
   label: string;
 }
 
+/** A transaction, as the account sees it that the page shows. */
 export interface Entry {
   hash: string;
   kind: "received" | "mined" | "claim" | "sent" | "self";
   amount: bigint | null; // without the fee; null if the wallet does not know all the coins that it spent
-  fee: bigint | null; // of what the wallet sent, else 0
+  fee: bigint | null; // of what the account sent, else 0
+  change: bigint | null; // of the account's balance, fee and all
   height: number; // 0 while it waits in the node's pool
   time: number; // seconds since 1970, 0 if unknown
   unlocks: number; // the height at which it can be spent, 0 if the chain is that high
   until: number; // the time before which it cannot be spent either, in seconds since 1970, 0 if there is none
   failed: boolean;
-  notes: string[]; // of the wallet's addresses that it was paid to
-  to: { address: string; amount: bigint }[]; // known only to the wallet that sent it
+  labels: string[]; // of the account's addresses that it was paid to
+  paymentId: string; // that was in the address which somebody paid, or ""
+  from: string; // the name of the wallet's own account that paid it, or ""
+  to: { address: string; amount: bigint; account: string }[]; // known only to the wallet that sent it
+  note: string; // the person's own
 }
 
 /** connecting: no answer from a node yet. scanning: behind the chain. ready: at its end. waiting: the node itself is
@@ -80,21 +145,29 @@ export interface Entry {
 export type Phase = "connecting" | "scanning" | "ready" | "waiting" | "offline";
 
 export interface State {
+  id: string; // of the wallet in this browser's store
   name: string;
+  created: number; // when this browser got it, in ms since 1970
   phase: Phase;
   problem: string; // why the phase is waiting or offline, for people
   trouble: string; // why this browser does not store the wallet, or ""
-  node: string; // the host of the node in use
+  node: string; // the address of the node in use
   height: number; // the blocks that the wallet has scanned
   target: number; // the node's height
   checked: number; // when the wallet last saw the chain's end, in ms since 1970
+  restored: number; // the block that the wallet scans the chain from
+  backup: number; // when the wallet was last saved to a file, in ms since 1970, 0 if never
+  remind: boolean; // of making a backup file
+  accounts: Account[];
+  account: number; // the one that the rest is about
   balance: bigint;
   unlocked: bigint;
-  others: bigint; // in the wallet's other accounts, which the page does not show
   addresses: Address[];
   history: Entry[]; // newest first
 }
 
 export type FromPage = { id: number; call: keyof Calls; args: unknown[] };
 export type FromWorker =
-  { id: number; answer: unknown } | { id: number; problem: string; about: About } | { state: Partial<State> };
+  | { id: number; answer: unknown }
+  | { id: number; problem: string; about: About; receiver: number } // which one of a payment it is about
+  | { state: Partial<State> };

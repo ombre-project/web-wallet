@@ -44,6 +44,7 @@ export default class HttpClient {
    * @param {boolean} [request.resolveWithFullResponse] - return full response if true, else body only (default false)
    * @param {boolean} [request.rejectUnauthorized] - whether or not to reject self-signed certificates (default true)
    * @param {object} [request.cancelToken] - token to cancel a queued or active request (optional)
+   * @param {function} [request.onProgress] - called in browsers whenever a part of the response arrives (optional; Ombre)
    * @param {number} request.timeout - maximum time allowed in milliseconds
    * @param {number} request.proxyToWorker - proxy request to worker thread
    * @return {object} response - the response object
@@ -203,6 +204,7 @@ export default class HttpClient {
     const rejectUnauthorized = req.rejectUnauthorized;
     const isBinary = body instanceof Uint8Array;
     const cancelToken = req.cancelToken;
+    const onProgress = req.onProgress;
     if (cancelToken) cancelToken.throwIfRequested();
 
     // queue and throttle requests to execute in serial and rate limited per host
@@ -210,7 +212,7 @@ export default class HttpClient {
       if (cancelToken) cancelToken.throwIfRequested();
       await HttpClient.awaitRateLimit(host);
       return new Promise(function(resolve, reject) {
-        HttpClient.axiosDigestAuthRequest(method, uri, username, password, body, proxyUri, rejectUnauthorized, cancelToken).then(function(resp) {
+        HttpClient.axiosDigestAuthRequest(method, uri, username, password, body, proxyUri, rejectUnauthorized, cancelToken, onProgress).then(function(resp) {
           resolve(resp);
         }).catch(function(error: AxiosError) {
           if (error.response?.status) resolve(error.response);
@@ -246,7 +248,7 @@ export default class HttpClient {
     return normalizedResponse;
   }
 
-  protected static axiosDigestAuthRequest = async function(method, url, username, password, body, proxyUri?, rejectUnauthorized?, cancelToken?) {
+  protected static axiosDigestAuthRequest = async function(method, url, username, password, body, proxyUri?, rejectUnauthorized?, cancelToken?, onProgress?) {
     if (typeof CryptoJS === 'undefined' && typeof require === 'function') {
       var CryptoJS = require('crypto-js');
     }
@@ -279,6 +281,7 @@ export default class HttpClient {
       proxy: socksAgent ? false : undefined, // env proxies must not bypass the socks agent
       timeout: HttpClient.getNonAgentTimeout(),
       cancelToken: cancelToken,
+      onDownloadProgress: onProgress,
       data: body,
       transformResponse: res => res,
       adapter: GenUtils.isDeno() ? ['fetch'] : ['http', 'xhr', 'fetch']
@@ -328,6 +331,7 @@ export default class HttpClient {
           proxy: socksAgent ? false : undefined, // env proxies must not bypass the socks agent
           timeout: HttpClient.getNonAgentTimeout(),
           cancelToken: cancelToken,
+          onDownloadProgress: onProgress,
           data: body,
           transformResponse: res => res,
           adapter: GenUtils.isDeno() ? ['fetch'] : ['http', 'xhr', 'fetch']

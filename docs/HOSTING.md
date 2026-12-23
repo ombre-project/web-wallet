@@ -28,7 +28,8 @@ node bin/make_site.mjs ../wallet-testnet.json
 ```
 
 `build/site` is the page; `build/site-hosting` has `wrangler.jsonc` for Cloudflare, and `ombred-<node>.conf` and
-`nginx-<node>.conf` for the server. The page shows the commit that it was built from, so build it from a commit,
+`nginx-<node>.conf` for the server. If a node's address has a port, the port is part of these names, as in
+`nginx-node.example.org-8443.conf`. The page shows the commit that it was built from, so build it from a commit,
 without changes in the folder.
 
 ## 2. The node: ombred
@@ -103,6 +104,33 @@ made, and asks the nodes what a browser will ask them. Expected: a line with `OK
 `EVERYTHING IS RIGHT`; a line with `WRONG` says what is not, and what to look at.
 
 Then open the page, create a wallet, send it some testnet coins, send them back, lock it and open it again.
+
+## Nodes that visitors add
+
+Under Settings, Nodes, visitors can add nodes of their own. The wallet tries those first, and your nodes when none of
+them answers. It refuses a node whose block 0 is not that of the page's network. For a visitor's node to be of use, two
+things must be right:
+
+- its address starts with `https://`, or with `http://127.0.0.1` or `http://localhost` for a node on the visitor's own
+  computer. Browsers let a page that came over HTTPS ask no others.
+- its ombred allows your page's address. A visitor with a testnet node on their own computer starts it so, and adds
+  `http://127.0.0.1:29749` to the page:
+
+```bash
+ombred --testnet --rpc-restricted-bind-port 29749 --rpc-access-control-origins https://wallet.example.org
+```
+
+The browser may ask such a visitor whether the page may reach other programs on this device; the node is meant.
+
+This needs nothing from you. `bin/make_site.mjs` puts the wallet program into the site twice, with different headers:
+`worker.<hash>.js` may ask your nodes only, and it is the one that runs for everybody who has not added a node;
+`free-worker.<hash>.js` may ask any node.
+
+## On a phone
+
+Chrome and Opera offer to install the page, and Firefox on Android to add it to the home screen, where it opens like an
+app. It stays the same page: it has no service worker, which could keep an old version alive, so every start takes the
+version that you have deployed. Without a connection it does not open.
 
 ## Later
 
