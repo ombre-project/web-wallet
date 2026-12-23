@@ -34,7 +34,7 @@ include_directories("${MONERO_CPP_SRC}")
 # monero-project
 ##################
 
-# Ombre: the core is an Ombre source folder (commit 3.15 or later), given as OMBRE_DIR in the environment or to
+# Ombre: the core is an Ombre source folder (commit 3.16 or later), given as OMBRE_DIR in the environment or to
 # cmake, and built natively once: the wallet takes its translations header from that build.
 if(NOT OMBRE_DIR)
   set(OMBRE_DIR "$ENV{OMBRE_DIR}")
@@ -46,6 +46,14 @@ endif()
 if(NOT EXISTS "${OMBRE_DIR}/build/release/translations/translation_files.h")
   message(FATAL_ERROR "${OMBRE_DIR}/build/release/translations/translation_files.h is missing: build Ombre first")
 endif()
+# Ombre: the wallet's error messages hold the names of its source files (__FILE__). Name them by their place in
+# Ombre's folder, in this one and in emsdk, so that the WebAssembly, which visitors download, does not name the
+# folders of the machine that built it
+foreach(LANGUAGE C CXX)
+  string(APPEND CMAKE_${LANGUAGE}_FLAGS " -ffile-prefix-map=${OMBRE_DIR}=ombre")
+  string(APPEND CMAKE_${LANGUAGE}_FLAGS " -ffile-prefix-map=${CMAKE_SOURCE_DIR}=web-wallet")
+  string(APPEND CMAKE_${LANGUAGE}_FLAGS " -ffile-prefix-map=${EMSCRIPTEN_ROOT_PATH}=emscripten")
+endforeach()
 set(MONERO_PROJECT "${OMBRE_DIR}")
 set(MONERO_PROJECT_SRC "${MONERO_PROJECT}/src")
 

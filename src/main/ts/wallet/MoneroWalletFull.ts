@@ -723,15 +723,16 @@ export default class MoneroWalletFull extends MoneroWalletKeys {
     return this.module.queueTask(async () => {
       this.assertNotClosed();
       
-      // get balance encoded in json string
+      // get balance encoded in json string. If an output is locked until a time, wallet2 may ask the node for the time:
+      // then this and the functions below that tell what is unlocked return a promise (Ombre)
       let unlockedBalanceStr;
       if (accountIdx === undefined) {
         assert(subaddressIdx === undefined, "Subaddress index must be undefined if account index is undefined");
-        unlockedBalanceStr = this.module.get_unlocked_balance_wallet(this.cppAddress);
+        unlockedBalanceStr = await this.module.get_unlocked_balance_wallet(this.cppAddress);
       } else if (subaddressIdx === undefined) {
-        unlockedBalanceStr = this.module.get_unlocked_balance_account(this.cppAddress, accountIdx);
+        unlockedBalanceStr = await this.module.get_unlocked_balance_account(this.cppAddress, accountIdx);
       } else {
-        unlockedBalanceStr = this.module.get_unlocked_balance_subaddress(this.cppAddress, accountIdx, subaddressIdx);
+        unlockedBalanceStr = await this.module.get_unlocked_balance_subaddress(this.cppAddress, accountIdx, subaddressIdx);
       }
       
       // parse json string to bigint
@@ -743,7 +744,7 @@ export default class MoneroWalletFull extends MoneroWalletKeys {
     if (this.getWalletProxy()) return this.getWalletProxy().getAccounts(includeSubaddresses, tag);
     return this.module.queueTask(async () => {
       this.assertNotClosed();
-      let accountsStr = this.module.get_accounts(this.cppAddress, includeSubaddresses ? true : false, tag ? tag : "");
+      let accountsStr = await this.module.get_accounts(this.cppAddress, includeSubaddresses ? true : false, tag ? tag : "");
       if (accountsStr.charAt(0) !== '{') throw new MoneroError(accountsStr);
       let accounts = [];
       for (let accountJson of JSON.parse(GenUtils.stringifyBigInts(accountsStr)).accounts) {
@@ -757,7 +758,7 @@ export default class MoneroWalletFull extends MoneroWalletKeys {
     if (this.getWalletProxy()) return this.getWalletProxy().getAccount(accountIdx, includeSubaddresses);
     return this.module.queueTask(async () => {
       this.assertNotClosed();
-      let accountStr = this.module.get_account(this.cppAddress, accountIdx, includeSubaddresses ? true : false);
+      let accountStr = await this.module.get_account(this.cppAddress, accountIdx, includeSubaddresses ? true : false);
       let accountJson = JSON.parse(GenUtils.stringifyBigInts(accountStr));
       return MoneroWalletFull.sanitizeAccount(new MoneroAccount(accountJson));
     });
@@ -780,7 +781,7 @@ export default class MoneroWalletFull extends MoneroWalletKeys {
     let args = {accountIdx: accountIdx, subaddressIndices: subaddressIndices === undefined ? [] : GenUtils.listify(subaddressIndices)};
     return this.module.queueTask(async () => {
       this.assertNotClosed();
-      let subaddressesJson = JSON.parse(GenUtils.stringifyBigInts(this.module.get_subaddresses(this.cppAddress, JSON.stringify(args)))).subaddresses;
+      let subaddressesJson = JSON.parse(GenUtils.stringifyBigInts(await this.module.get_subaddresses(this.cppAddress, JSON.stringify(args)))).subaddresses;
       let subaddresses = [];
       for (let subaddressJson of subaddressesJson) subaddresses.push(MoneroWalletKeys.sanitizeSubaddress(new MoneroSubaddress(subaddressJson)));
       return subaddresses;

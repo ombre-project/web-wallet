@@ -1,14 +1,50 @@
-# Ombre web wallet library
+# Ombre web wallet
 
-The wallet library of Ombre's browser wallet: [monero-ts](https://github.com/woodser/monero-ts) v0.11.23 by woodser,
-ported to Ombre 2.0.0 "Phoenix". Its WebAssembly wallet is compiled from Ombre's own core source (wallet2 and
-everything it uses), so it follows Ombre's rules, addresses and amounts, and it runs in browsers and in Node.js. The
-browser wallet's front end is built on it.
+Ombre's browser wallet, in two parts:
 
-## How it differs from monero-ts
+- the wallet page (`site/`), a static web page with a whole wallet in it: it makes or restores the wallet, scans the
+  chain, receives and sends, all in the visitor's browser;
+- the library below it: [monero-ts](https://github.com/woodser/monero-ts) v0.11.23 by woodser, ported to Ombre 2.0.0
+  "Phoenix". Its WebAssembly wallet is compiled from Ombre's own core source (wallet2 and everything it uses), so it
+  follows Ombre's rules, addresses and amounts, and it runs in browsers and in Node.js.
 
-- The WebAssembly is compiled from an Ombre source folder named by `OMBRE_DIR` (core commit 3.15 or later), built
+## The wallet page
+
+- The keys are made in the browser, by its own random generator, and stay there. The browser stores the wallet as
+  Ombre's own two wallet files, encrypted with the password, and Ombre's other wallets can open them.
+- The wallet runs in a web worker (`site/src/worker.ts`). Locking the wallet ends the worker, and with it the memory
+  that held the keys. The page (`site/src/app.ts` and its neighbours) only shows what the worker tells it. It has no
+  dependencies: about 30 KB of script, no framework, and no HTML made of strings.
+- The page talks to the site's own nodes and to nobody else. Its headers forbid everything else to the browser: scripts
+  from other places or in the page itself, `eval`, frames, and connections to any other host.
+- The worker leaves out the browser stand-ins for Node.js's crypto, files and http that monero-ts's worker has. The
+  wallet does not use them, and several of their packages have published advisories (`npm audit`).
+
+To try it on your computer with play money, after building (below):
+
+```bash
+python3.15 tests/ombre/run-tests.py --ombre ~/ombre chain
+python3.15 tests/ombre/try-site.py --ombre ~/ombre
+```
+
+`try-site.py` starts a private testnet, serves the page at <http://127.0.0.1:8080>, and prints the 25 words of two
+test wallets that own coins there. [docs/HOSTING.md](docs/HOSTING.md) says how to put the page on Cloudflare and a node
+behind it. `bin/make_site.mjs` makes the site, its headers and the settings of both hosts from one file, and
+`bin/check_site.py` compares a hosted site with it.
+
+The page does not have, so far: recovery of old-chain wallets, QR codes, view-only and multisig wallets, and accounts
+other than the first.
+
+## How the library differs from monero-ts
+
+- The WebAssembly is compiled from an Ombre source folder named by `OMBRE_DIR` (core commit 3.16 or later), built
   natively once, since the wallet takes its translations header from that build. There is no Monero submodule.
+- The wallet's error messages name Ombre's source files by their place in Ombre's folder, not in the folder of the
+  machine that built it.
+- When a node refuses a transaction, `relayTxs` says why; monero-ts says only `Failed to commit tx`.
+- A payment can be locked until a time, and wallet2 may then have to ask the node for the time before it can tell what
+  is unlocked. `getUnlockedBalance`, `getAccounts`, `getAccount` and `getSubaddresses` wait for that answer; in
+  monero-ts they fail with `replace is not a function`.
 - monero-cpp (woodser/monero-cpp `d04eaa63`) is a plain folder, `external/monero-cpp`; the repository has no
   submodules.
 - 1 OMB is 10^9 atomic units. `MoneroUtils.AU_PER_XMR` is 10^9, and `MoneroUtils.xmrToAtomicUnits` and
@@ -40,13 +76,15 @@ export OMBRE_DIR=~/ombre
 ```
 
 `build_all.sh` runs `npm ci`, builds Boost 1.83.0 and OpenSSL 1.1.1q for WebAssembly (it downloads their sources the
-first time), then the WebAssembly wallet, the browser worker and the Node.js files. It writes `dist/`:
+first time), then the WebAssembly wallet, the browser worker and the Node.js files, and bundles the wallet page. It
+writes `dist/`, and `build/site-parts` for `bin/make_site.mjs`:
 
 - `dist/monero.js`: the WebAssembly wallet, inlined and compressed;
 - `dist/monero.worker.js`: the web worker that browsers run it in;
-- `dist/index.js` and `dist/src/`: the library for Node.js and for bundlers.
+- `dist/index.js` and `dist/src/`: the library for Node.js and for bundlers;
+- `build/site-parts/app.js` and `worker.js`: the wallet page and its worker. `npm run build_site` makes only these.
 
-## Using it
+## Using the library
 
 ```js
 const ombre = require("./dist/index.js");
@@ -92,14 +130,21 @@ python3.15 tests/ombre/run-tests.py --ombre ~/ombre chain
 python3.15 tests/ombre/run-tests.py --ombre ~/ombre checks
 ```
 
-`chain` builds a private testnet once, in `build/testnet-chain`: block 1 with the testnet claims. `checks` runs
-`tests/ombre/commit-4.5-check.py`, which starts `ombred` on a copy of that chain and drives the WebAssembly wallet in
-Node.js with `tests/ombre/wallet-check.cjs`: keys, addresses and seeds of all three networks, amounts, syncing, the
-block 1 claim, transactions to and from Ombre's own wallet, and saving and reopening the wallet. Then it bundles
-`tests/ombre/browser-check.js` with webpack and runs the same wallet in a headless Chromium, through the browser's web
-worker and CORS, on a page without cross-origin isolation. Logs are in `build/logs`.
+`chain` builds a private testnet once, in `build/testnet-chain`: block 1 with the testnet claims. `checks` runs two
+scripts, each with `ombred` and `ombre-wallet-rpc` on a copy of that chain. Logs are in `build/logs`.
+
+- `tests/ombre/commit-4.6-check.py` uses the wallet page in a headless Chromium as a person does, under the headers
+  that the site will have: a new wallet and its 25 words, payments in both directions, locking, files, restoring, and
+  nodes that fail. It works out the expected keys, addresses and words itself, and `ombre-wallet-rpc` proves the
+  payments.
+- `tests/ombre/commit-4.5-check.py` drives the library in Node.js with `tests/ombre/wallet-check.cjs`: keys, addresses
+  and seeds of all three networks, amounts, syncing, the block 1 claim, transactions to and from Ombre's own wallet, and
+  saving and reopening the wallet. Then it runs the same wallet in Chromium, through monero-ts's web worker.
 
 ## License
 
-monero-ts and monero-cpp are MIT licensed (`LICENSE.txt`, `external/monero-cpp/LICENSE.txt`). The WebAssembly also
-contains Ombre's core (BSD 3-Clause, from Monero), Boost (Boost Software License) and parts of libsodium (ISC).
+monero-ts and monero-cpp are MIT licensed (`LICENSE.txt`, `external/monero-cpp/LICENSE.txt`), and so is the wallet page.
+The WebAssembly also contains Ombre's core (BSD 3-Clause, from Monero), Boost (Boost Software License) and parts of
+libsodium (ISC). OpenSSL is built for its headers only, and nothing of it is in the WebAssembly. The page's fonts are
+Atkinson Hyperlegible Next and Mono (SIL Open Font License). `site/licenses.txt` has the texts, and every site serves
+them with those of the npm packages in it, as `/licenses.txt`.

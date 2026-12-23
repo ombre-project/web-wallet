@@ -3,7 +3,7 @@
 # requires-python = ">=3.15"
 # dependencies = []
 # ///
-# Test runner of Ombre's web wallet library, version 1. Standard library only.
+# Test runner of Ombre's web wallet, version 2. Standard library only.
 # Its runner, start lines, logs and hang detection are those of Ombre's own tests/ombre/run-tests.py.
 #
 # Runs the web wallet's checks from its source folder. Before every test it prints one start line,
@@ -16,13 +16,13 @@
 # The checks run on copies of a private Ombre testnet that tests/ombre/ombre_testnet.py builds once in
 # build/testnet-chain, with Ombre's programs: --ombre names an Ombre source folder whose programs are built in
 # build/release/bin. They drive the WebAssembly wallet of dist/ (bin/build_all.sh) with Node.js (--node) and in a
-# headless Chromium (--browser).
+# headless Chromium (--browser), and use the wallet page of site/ in that Chromium.
 #
 # Modes:
 #   selftest  proves on this machine that start lines, logging and hang detection work (about 10 s)
 #   chain     builds the test chain, unless build/testnet-chain/chain.json says it is there: block 1, the testnet
 #             claims block, mined through ombred's calc_pow RPC (about a minute on 2 cores)
-#   checks    the checks in tests/ombre/, against dist/ and the test chain
+#   checks    the checks in tests/ombre/, against dist/, build/site-parts and the test chain
 #
 # Results: build/logs/<mode>-summary.txt (one line per test, with its time and peak memory) and
 # build/logs/<mode>-failures.txt (the output of every test that did not pass).
@@ -45,7 +45,7 @@ LOGS = Path("build/logs")
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")             # colour codes in the programs' log lines
 WIDTH = 100                                         # longest start line
 CHECKS_FOLDER = "tests/ombre"                       # the checks, beside this runner
-CHECKS = ("commit-4.5-check.py",)                   # newest first
+CHECKS = ("commit-4.6-check.py", "commit-4.5-check.py")      # newest first
 CHAIN_BUILDER = f"{CHECKS_FOLDER}/ombre_testnet.py"
 PASSED = ("PASS", "SKIP")
 
@@ -307,8 +307,8 @@ def run_chain(args) -> int:
 def run_checks(args) -> int:
     if not (Path(args.chain) / "chain.json").is_file():
         sys.exit(f"The test chain is not built in {args.chain}: run this runner's chain mode first.")
-    if not Path("dist/index.js").is_file():
-        sys.exit("dist/ is not built: run bin/build_all.sh first.")
+    if not Path("dist/index.js").is_file() or not Path("build/site-parts/worker.js").is_file():
+        sys.exit("dist/ or build/site-parts is not built: run bin/build_all.sh first.")
     scripts = [f"{CHECKS_FOLDER}/{c}" for c in CHECKS if globs_match(c, args.only or "", args.skip or "")]
     tests = [Test(s, s) for s in scripts]
     r = Runner("checks", args.stall, args.limit, True)

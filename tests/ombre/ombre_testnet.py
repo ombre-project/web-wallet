@@ -138,7 +138,13 @@ class Daemon(Program):
         return self.rpc("get_info")["height"]
 
     def mine(self, blocks: int, address: str) -> None:
-        """Adds `blocks` blocks paying `address`; under --fixed-difficulty 1 the template's own nonce does."""
+        """Adds `blocks` blocks paying `address`; under --fixed-difficulty 1 the template's own nonce does. The first one
+        takes every transaction of the pool: ombred gives one to miners a moment after it got it, so this waits."""
+        end = time.monotonic() + 30
+        while len(self.rpc("get_miner_data").get("tx_backlog", [])) < self.rpc("get_info")["tx_pool_size"]:
+            if time.monotonic() > end:
+                raise RuntimeError("the daemon keeps a transaction of its pool from miners")
+            time.sleep(0.05)
         for _ in range(blocks):
             t = self.rpc("get_block_template", {"wallet_address": address, "reserve_size": 0})
             if self.rpc("submit_block", [t["blocktemplate_blob"]]).get("status") != "OK":

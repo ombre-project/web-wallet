@@ -1,0 +1,6 @@
+{
+  "network": "testnet",
+  "site": "https://wallet.example.org",
+  "nodes": ["https://node.example.org"],
+  "explorer": ""
+}

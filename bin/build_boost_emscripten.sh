@@ -111,6 +111,8 @@ HOST_NCORES=$(nproc 2>/dev/null|| shell nproc 2>/dev/null || sysctl -n hw.ncpu 2
   variant=release             \
   cxxflags=-no-pthread        \
   cxxflags=-sDISABLE_EXCEPTION_CATCHING=0 \
+  cxxflags=-ffile-prefix-map="$SRC_PATH"=boost \
+  cxxflags=-ffile-prefix-map="$EMSCRIPTEN"=emscripten \
   stage                       \
   --stagedir="$INSTALL_PATH"  \
   2>&1

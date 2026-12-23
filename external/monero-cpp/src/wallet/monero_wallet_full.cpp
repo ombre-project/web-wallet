@@ -2728,8 +2728,10 @@ namespace monero {
       // commit tx
       try {
         m_w2->commit_tx(ptx);
+      } catch (const tools::error::tx_rejected& e) { // Ombre: say why, for the person who is sending
+        throw std::runtime_error("The node refused the transaction: " + (e.reason().empty() ? e.status() : e.reason()));
       } catch (const std::exception& e) {
-        throw std::runtime_error("Failed to commit tx");
+        throw std::runtime_error(std::string("Failed to commit tx: ") + e.what());
       }
 
       // collect resulting hash

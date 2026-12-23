@@ -1,0 +1,205 @@
+/* Ombre's wallet page. The colours are those of cloth and three old dyes: indigo for the page, madder for what goes
+   wrong, weld for the test network. The one ornament is the band at the top, a strip dyed from pale to dark, and it
+   shows how much of the chain the wallet has scanned. */
+
+/* Atkinson Hyperlegible, made to keep 0 and O, 1, l and I apart: people compare addresses and copy words here. */
+@font-face { font-family: "Hyperlegible"; font-weight: 400; font-display: swap; src: url("{{TEXT}}") format("woff2"); }
+@font-face { font-family: "Hyperlegible"; font-weight: 600; font-display: swap; src: url("{{STRONG}}") format("woff2"); }
+@font-face { font-family: "Hyperlegible Mono"; font-weight: 400; font-display: swap; src: url("{{CODE}}") format("woff2"); }
+
+:root {
+  color-scheme: light dark;
+  --cloth: #f6f8f7;
+  --sheet: #ffffff;
+  --ink: #17264a;
+  --soft: #51607c;
+  --line: #b9c6d6;
+  --dye: #17264a;
+  --pale: #d3deea;
+  --press: #2d4a80;
+  --madder: #9c3227;
+  --weld: #f3e3a4;
+  --weld-ink: #4c3c05;
+  --focus: #b8860b;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --cloth: #101a30;
+    --sheet: #17233e;
+    --ink: #e7eef6;
+    --soft: #a9b8cd;
+    --line: #3c4e70;
+    --dye: #cfdeef;
+    --pale: #25365a;
+    --press: #a9c2e2;
+    --madder: #ff9d8c;
+    --weld: #4a3f12;
+    --weld-ink: #f3e3a4;
+    --focus: #e5c55a;
+  }
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+
+body {
+  margin: 0;
+  background: var(--cloth);
+  color: var(--ink);
+  font: 400 1.0625rem/1.5 "Hyperlegible", "Atkinson Hyperlegible", Verdana, sans-serif;
+  overflow-wrap: break-word;
+}
+
+.top, .testnet, .notice, main, footer { width: min(100% - 2.5rem, 40rem); margin-inline: auto; }
+
+.band { display: flex; gap: 2px; height: 1.375rem; }
+.band i { flex: 1; background: var(--pale); opacity: .45; }
+.band .dyed { background: color-mix(in oklab, var(--dye) calc(var(--shade) * 100%), var(--pale)); opacity: 1; }
+
+.top { display: flex; align-items: center; justify-content: space-between; min-height: 3.5rem; }
+.brand { margin: 0; font-weight: 600; }
+main p, footer p { max-width: 36rem; }
+.testnet { padding: .5rem .75rem; background: var(--weld); color: var(--weld-ink); }
+.notice:empty { display: none; }
+
+main { padding-block: 1rem 3rem; }
+h1 { margin: 1rem 0 .75rem; font-size: 1.75rem; font-weight: 600; line-height: 1.2; text-wrap: balance; }
+h1:focus, h2:focus { outline: none; }
+h2 { margin: 2.25rem 0 .5rem; font-size: 1.1875rem; font-weight: 600; line-height: 1.3; }
+p { margin: 0 0 .875rem; }
+.lead { font-size: 1.1875rem; }
+.hint, .status { color: var(--soft); }
+.hint { font-size: .9375rem; }
+.hint em { display: block; font-style: normal; color: var(--ink); }
+.problem { color: var(--madder); font-weight: 600; }
+.problem:empty, .hint:empty { display: none; }
+a { color: inherit; }
+footer { padding-block: 1rem 2rem; border-top: 1px solid var(--line); color: var(--soft); font-size: .9375rem; }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* -------------------------------------------------------------------------------------- what can be pressed */
+
+button, .choice label, .check, summary, select { cursor: pointer; }
+button {
+  min-height: 2.75rem;
+  padding: .5rem 1rem;
+  border: 1px solid var(--soft);
+  border-radius: 3px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  line-height: 1.25;
+}
+button:hover { border-color: var(--ink); background: var(--sheet); }
+button.main { border-color: var(--dye); background: var(--dye); color: var(--cloth); font-weight: 600; }
+button.main:hover { border-color: var(--press); background: var(--press); }
+.aside button.main { border-color: var(--soft); background: none; color: inherit; font-weight: 400; }
+.aside button.main:hover { border-color: var(--ink); background: var(--sheet); }
+button.danger, .danger button.main { border-color: var(--madder); background: none; color: var(--madder); font-weight: 400; }
+button.quiet { padding-inline: 0; border-color: transparent; text-decoration: underline; text-underline-offset: .2em; }
+button.quiet:hover { background: none; }
+button:disabled { cursor: default; }
+.lock { min-height: 2.25rem; padding-block: .25rem; }
+:is(button, input, textarea, select, a, summary):focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.buttons { display: flex; flex-wrap: wrap; gap: .75rem; margin-block: 1.25rem; }
+.buttons:empty { display: none; }
+
+/* -------------------------------------------------------------------------------------- forms */
+
+fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+main[inert], .lock:disabled, form > fieldset:disabled :is(input, textarea, label, .hint) { opacity: .6; }
+.field { margin-block: 1.125rem; }
+label, legend { display: block; padding: 0; font-weight: 600; }
+.field .hint { margin: 0; }
+:is(input:not([type="radio"], [type="checkbox"], [type="file"]), textarea, select) {
+  display: block;
+  width: 100%;
+  min-height: 2.75rem;
+  margin-top: .375rem;
+  padding: .5rem .75rem;
+  border: 1px solid var(--soft);
+  border-radius: 3px;
+  background: var(--sheet);
+  color: inherit;
+  font: inherit;
+}
+.field :is(textarea, .amount) { font-family: "Hyperlegible Mono", ui-monospace, monospace; }
+textarea { resize: vertical; field-sizing: content; min-height: 5.75rem; }
+.field .seed { min-height: 9.5rem; }
+[type="file"] { margin-top: .5rem; font: inherit; max-width: 100%; }
+[aria-invalid] { border-color: var(--madder); outline: 1px solid var(--madder); }
+.field .problem { margin: .375rem 0 0; }
+.check, .choice label { display: flex; gap: .625rem; align-items: baseline; font-weight: 400; }
+.check { margin-block: 1rem; }
+.check input, .choice input { flex: none; width: 1.125rem; height: 1.125rem; margin: 0; transform: translateY(.15em); accent-color: var(--press); }
+.choices { margin-block: 1.5rem; }
+.choice { margin-top: .75rem; }
+.choice .hint { display: block; }
+.choice .field { display: none; margin: .5rem 0 0 1.75rem; }
+.choice.chosen .field { display: block; }
+.field select { width: auto; min-width: 12rem; }
+
+/* -------------------------------------------------------------------------------------- before a wallet is open */
+
+.wallets { margin: 1.5rem 0 2.5rem; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+.wallets li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding-block: .875rem; border-bottom: 1px solid var(--line); }
+.wallets strong, .wallets .hint { display: block; font-weight: 600; }
+.wallets .hint { font-weight: 400; }
+.ways { display: flex; flex-direction: column; align-items: flex-start; gap: .75rem; margin-block: 1.5rem 2.5rem; }
+main > details { border-top: 1px solid var(--line); padding-top: 1rem; }
+main > details p { margin-top: .75rem; }
+
+.words { display: grid; grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); gap: .5rem 1.25rem; margin: 1.5rem 0; padding: 0; list-style: none; counter-reset: word; }
+.words li { display: flex; gap: .75rem; padding-block: .25rem; border-bottom: 1px solid var(--line); font-size: 1.1875rem; font-weight: 600; counter-increment: word; }
+.words li::before { content: counter(word); flex: none; width: 1.75rem; text-align: right; color: var(--soft); font-weight: 400; font-variant-numeric: tabular-nums; }
+
+/* -------------------------------------------------------------------------------------- the open wallet */
+
+.name { margin-bottom: 0; font-size: 1.1875rem; }
+.money { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.group + .group { margin-left: .2em; }
+.zeros, .unit { color: var(--soft); font-weight: 400; }
+.balance { margin: 0 0 .25rem; font-size: clamp(1.75rem, 8.5vw, 3rem); font-weight: 600; line-height: 1.15; letter-spacing: -.01em; }
+.balance .rest { font-size: .7em; }
+.balance .unit { font-size: .5em; letter-spacing: 0; }
+.balance + p { min-height: 1.5em; margin-bottom: 0; } /* its place, also while it is empty: what is below stays put */
+.status { margin-top: .5rem; font-variant-numeric: tabular-nums; }
+
+nav { display: flex; flex-wrap: wrap; gap: 0 1.75rem; margin-block: 2rem 1.75rem; border-bottom: 1px solid var(--line); }
+nav button { padding: .5rem 0; border: 0; border-radius: 0; margin-bottom: -1px; border-bottom: 3px solid transparent; }
+nav button:hover { background: none; border-color: var(--line); }
+nav [aria-current] { border-color: var(--ink); font-weight: 600; }
+section h2:first-child, section > div > h2:first-child { margin-top: 0; }
+
+code { font: 400 .9375em/1.55 "Hyperlegible Mono", ui-monospace, monospace; overflow-wrap: anywhere; }
+code b { font-weight: 400; background: var(--pale); }
+p.address { margin-block: .5rem 1rem; font-size: 1.1875rem; }
+.codes { margin: 1.5rem 0; padding: 0; list-style: none; }
+.codes li { display: grid; grid-template-columns: 1fr auto; gap: .25rem 1rem; align-items: center; padding-block: .75rem; border-top: 1px solid var(--line); }
+.codes span { grid-column: 1 / -1; font-weight: 600; }
+
+dl { margin: 1rem 0; }
+dl > div { padding-block: .625rem; border-top: 1px solid var(--line); }
+dt { color: var(--soft); font-size: .9375rem; }
+dd { margin: 0; }
+dd :is(.hint, code) { display: block; }
+dd button { min-height: 2.25rem; margin: .5rem 1rem .25rem 0; padding-block: .25rem; }
+
+.history { margin: 0; padding: 0; list-style: none; }
+.history li { border-bottom: 1px solid var(--line); }
+.history summary { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .125rem 1rem; padding-block: .75rem; list-style: none; }
+.history .what { flex: 1 1 14rem; }
+.history summary::-webkit-details-marker { display: none; }
+.history .what { font-weight: 600; }
+.history .hint { display: block; font-weight: 400; }
+.history dl { margin: 0 0 1rem 1rem; }
+.history s { color: var(--soft); }
+
+@media (max-width: 30rem) {
+  body { font-size: 1rem; }
+  nav { justify-content: space-between; gap: 0 .5rem; }
+}
+@media (forced-colors: active) {
+  .band .dyed { background: Highlight; }
+}
