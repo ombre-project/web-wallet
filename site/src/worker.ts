@@ -1130,11 +1130,18 @@ const calls: { [K in keyof Calls]: (...given: Parameters<Calls[K]>) => Promise<R
     return lookingUp(async (): Promise<Proofs> => {
       const w = wallet!,
         key = await w.getTxKey(hash).catch(() => ""), // a wallet that was restored does not have it
-        to = state.history.find((one) => one.hash === hash)?.to ?? [];
+        to = key ? (state.history.find((one) => one.hash === hash)?.to ?? []) : [];
       const payments: Proofs["payments"] = [];
-      for (const address of new Set(key ? to.map((one) => one.address) : []))
-        payments.push({ address, proof: await w.getTxProof(hash, address, text) });
-      return { payments, key, spend: await w.getSpendProof(hash, text) };
+      for (const address of new Set(to.map((one) => one.address))) {
+        // wallet2 makes no proof of what the wallet has paid to itself: that would give away its change as well
+        const ours = await w.getAddressIndex(address).then(
+          () => true,
+          () => false,
+        );
+        if (!ours) payments.push({ address, proof: await w.getTxProof(hash, address, text) });
+      }
+      const toItself = to.length > 0 && !payments.length;
+      return { payments, toItself, key, spend: await w.getSpendProof(hash, text) };
     });
   },
 
@@ -1146,7 +1153,7 @@ const calls: { [K in keyof Calls]: (...given: Parameters<Calls[K]>) => Promise<R
 
   sign(of, index, text) {
     return between(async () => {
-      // without the private spend key, wallet2 would write a signature that is none
+      // without the private spend key, wallet2 wrote a signature that is none, until core commit 3.18
       if (state.kind === "watching") throw new Told("This wallet can only watch. It cannot sign.");
       return wallet!.signMessage(text, MoneroMessageSignatureType.SIGN_WITH_SPEND_KEY, of, index);
     });

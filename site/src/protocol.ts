@@ -74,7 +74,8 @@ export interface Sent {
 
 /** What shows that this wallet paid somebody. */
 export interface Proofs {
-  payments: { address: string; proof: string }[]; // one for each address that it paid, if the wallet still knows them
+  payments: { address: string; proof: string }[]; // one for each address of others that it paid, if it knows them
+  toItself: boolean; // it paid only addresses of this wallet
   key: string; // the transaction's, or "" if the wallet does not have it
   spend: string; // that the transaction is this wallet's
 }

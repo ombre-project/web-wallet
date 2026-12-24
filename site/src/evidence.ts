@@ -24,7 +24,7 @@ export type Sort = "payment" | "key" | "spend" | "reserve" | "signature";
 const SORTS: Record<Sort, { needs: (keyof Evidence)[]; begins: RegExp; name: string }> = {
   payment: { needs: ["transaction", "address", "message"], begins: /^(Out|In)ProofV2/, name: "Proof" },
   key: { needs: ["transaction", "address"], begins: /^([0-9a-f]{64})+$/i, name: "Transaction key" },
-  // without a signature in it, wallet2 finds one right for every mined transaction: there is no coin that was spent
+  // without a signature in it, wallet2 found one right for every mined transaction, until core commit 3.17
   spend: { needs: ["transaction", "message"], begins: /^SpendProofV1./, name: "Proof" },
   reserve: { needs: ["address", "message"], begins: /^ReserveProofV2/, name: "Proof" },
   signature: { needs: ["address", "message"], begins: /^SigV[12]/, name: "Signature" },

@@ -18,7 +18,8 @@
 #   5  key images: with them, a watching wallet shows what the whole one shows, account by account, and so says
 #      ombre-wallet-cli of the page's own file; backups; wrong files change nothing; a wallet that is never online
 #   6  proofs of payments, of who paid, and transaction keys: made in the page and checked by ombre-wallet-rpc, made
-#      there and checked in the page; wrong ones, forgeable ones, and payments that the node or the wallet does not know
+#      there and checked in the page; wrong ones, forgeable ones, and payments that the node or the wallet does not know.
+#      Since commit 4.9: no proof of what a wallet has paid to itself
 #   7  proofs of what a wallet has, also with more coins than a public node tells of at once
 #   8  signed messages
 #   9  a wallet program that breaks: the page says so, and the wallet opens again as it was stored
@@ -121,7 +122,7 @@ def evidence(args) -> None:
         **{"0123456789abcdefABCDEF0123456789" * 2: "key", "ab" * 96: "key", " \n" + "ab" * 32 + "\n": "key"},
         **{"OutProofV1abc": "forgeable", "InProofV1abc": "forgeable", " ReserveProofV1abc": "forgeable"},
         **{"ab" * 31: "", "ab" * 33: "", "xy" * 32: "", address: "", "OutProofV3abc": "", "": ""},
-        "SpendProofV1": "",  # wallet2 finds this one right for every mined transaction, which spends no coin
+        "SpendProofV1": "",  # wallet2 found this one right for every mined transaction, until core commit 3.17
     }
     found = ask(sort=list(sorts))["sort"]
     check(
@@ -977,6 +978,7 @@ def key_images(t: Pages) -> None:
 
         # a wallet that can spend and is never online: it learns its coins from the page, and the page the rest from it
         rpc.rpc("close_wallet")
+        rpc.rpc("auto_refresh", {"enable": False})  # every 20 seconds it asks the node: once it did so in between
         about = {"address": d["address"], "viewkey": d["view_secret"], "spendkey": d["spend_secret"], "password": ""}
         rpc.rpc("generate_from_keys", {"filename": "cold", **about, "restore_height": 1_000_000})
         rpc.rpc("store")
@@ -1070,6 +1072,8 @@ def payment_proofs(t: Pages) -> None:
         b["address"]: 5 * COIN,
         t.expect_sub(a["spend_secret"], 1, 0): 7 * COIN,  # the wallet's own second account, which it will have
     }
+    account = list(to)[-1]
+    others = {address: units for address, units in to.items() if address != account}
     second_account(page)
     page.click("Send")
     page.click("More options")
@@ -1107,10 +1111,11 @@ def payment_proofs(t: Pages) -> None:
     ]
     good = lambda seen, units: isinstance(seen, dict) and seen.get("good", True) and seen["received"] == units
     check(
-        [one["Transaction"] for one in made.values()] == [hash_] * 5
-        and set(payments) == set(to)
+        [one["Transaction"] for one in made.values()] == [hash_] * 4
+        and set(payments) == set(others)
         and all(one["Message"] == message for one in (*payments.values(), spend))
-        and all(good(proven[address], units) and good(keyed[address], units) for address, units in to.items())
+        and all(good(proven[address], units) for address, units in others.items())
+        and all(good(keyed[address], units) for address, units in to.items())
         and who == [True, False]
         and "Address" not in key
         and crowded
@@ -1118,17 +1123,17 @@ def payment_proofs(t: Pages) -> None:
             "To receiver 2",
             "This address has a payment ID in it, so it can only be paid alone. Send it a payment of its own.",
         ),
-        "one payment to two addresses of somebody else and an account of its own: a proof for each, the transaction's key "
-        "and the proof of who paid, all of them right for ombre-wallet-rpc",
+        "one payment to two addresses of somebody else and an account of its own: a proof for each of the two, the "
+        "transaction's key and the proof of who paid, all of them right for ombre-wallet-rpc; none for its own account, "
+        "because that would give away the change",
         f"{list(made)} {proven} {keyed} {who} {crowded}",
     )
 
-    # the same ones in another page, pasted as they are handed on; the wallet itself is the last receiver
-    account = list(to)[-1]
+    # the same ones in another page, pasted as they are handed on
     paid = lambda units: (
         f"Right: this transaction paid {omb(units)} OMB to this address. It has been in the chain for 2 blocks."
     )
-    said = {address: judged(other, payments[address]["text"]) for address in to}
+    said = {address: judged(other, payments[address]["text"]) for address in others}
     by_key = {address: judged(other, key["text"], Address=address) for address in to}
     own = judged(other, key["text"], Address=t.record["wallets"][2]["address"])
     maker = judged(other, spend["text"])
@@ -1148,7 +1153,7 @@ def payment_proofs(t: Pages) -> None:
         fields[name] = visible()
     check(
         by_key == {address: paid(units) for address, units in to.items()}
-        and said == by_key | {account: f"{by_key[account]} The receiver has made this proof."}
+        and said == {address: by_key[address] for address in others}
         and own.startswith("This key shows no payment to this address.")
         and maker == "Right: whoever made this proof has also made the transaction."
         and fields
@@ -1306,6 +1311,17 @@ def payment_proofs(t: Pages) -> None:
         and "Transaction key" in still,
         "after another scan of the chain, a wallet still proves whom it paid",
         str(list(still)),
+    )
+
+    # what goes only to the wallet itself needs no proof
+    t.mine(9, page)
+    pay(t, page, account, COIN)
+    kept = proofs_of(page)
+    explained = "This payment went to the wallet itself, so there is nobody to prove it to." in page.text()
+    check(
+        list(kept) == ["Transaction key", "Proof that you made it"] and explained,
+        "of a payment to its own account the page says that there is nobody to prove it to",
+        f"{list(kept)} {explained}",
     )
 
     # nobody finds them there later

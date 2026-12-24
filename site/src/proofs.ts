@@ -37,7 +37,7 @@ export function provingPart(app: App, hash: string): { element: HTMLElement; lea
   const make = aside([asked.row], "Make the proofs", "Making the proofs…", async () => {
     put(made);
     const message = asked.input.value.trim();
-    const { payments, key, spend } = await app.session.call("prove", hash, message);
+    const { payments, toItself, key, spend } = await app.session.call("prove", hash, message);
     if (!make.isConnected) return; // somebody went to another part of the wallet meanwhile
     const several = payments.length > 1;
     put(
@@ -54,7 +54,9 @@ export function provingPart(app: App, hash: string): { element: HTMLElement; lea
         : h(
             "p",
             {},
-            "This wallet does not know whom the transaction paid, because it was restored after that. It can still prove that the transaction is its own.",
+            toItself
+              ? "This payment went to the wallet itself, so there is nobody to prove it to."
+              : "This wallet does not know whom the transaction paid, because it was restored after that. It can still prove that the transaction is its own.",
           ),
       key
         ? toHandOn(
