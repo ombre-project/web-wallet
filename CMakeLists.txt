@@ -257,6 +257,11 @@ set(
     ${MONERO_PROJECT}/external/easylogging++/easylogging++.cc
 )
 
+# Ombre: its own programs are built with NDEBUG, so without the assert() lines of crypto.cpp. Here one that fails ends the
+# whole wallet program, and what somebody was given to check reaches two of them: a transaction's key above the order of
+# the curve, and a reserve proof with a key that is no point of the curve. Without them, both are just wrong
+set_source_files_properties(${MONERO_PROJECT_SRC}/crypto/crypto.cpp PROPERTIES COMPILE_DEFINITIONS NDEBUG)
+
 ################################
 # Full wallet source files
 ################################

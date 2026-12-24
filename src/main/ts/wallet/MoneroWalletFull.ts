@@ -908,7 +908,7 @@ export default class MoneroWalletFull extends MoneroWalletKeys {
     return this.module.queueTask(async () => {
       this.assertNotClosed();
       return new Promise((resolve, reject) => {
-        this.module.export_outputs(this.cppAddress, all, (outputsHex) => resolve(outputsHex));
+        this.module.export_outputs(this.cppAddress, all, (outputsHex) => /[^0-9a-f]/.test(outputsHex) ? reject(new MoneroError(outputsHex)) : resolve(outputsHex)); // Ombre: anything else is an error
       });
     });
   }
@@ -953,6 +953,66 @@ export default class MoneroWalletFull extends MoneroWalletKeys {
     });
   }
   
+  /**
+   * Ombre: get all key images as the file that ombre-wallet-cli writes with export_key_images.
+   *
+   * @return {Promise<Uint8Array>} what the file holds
+   */
+  async exportKeyImagesFile(): Promise<Uint8Array> {
+    this.assertNoProxy();
+    return this.module.queueTask(async () => {
+      this.assertNotClosed();
+      return new Promise<Uint8Array>((resolve, reject) => {
+        this.module.export_key_images_file(this.cppAddress, (fileHex) => {
+          if (fileHex.startsWith("error: ")) reject(new MoneroError(fileHex.substring(7)));
+          else resolve(new Uint8Array(Buffer.from(fileHex, "hex")));
+        });
+      });
+    });
+  }
+
+  /**
+   * Ombre: take in such a file, in a watch-only wallet. No node is asked what is spent. Instead, if the file brings
+   * anything new, the wallet forgets what it has scanned: the next sync() starts again at its restore height, and finds
+   * everything that these key images paid.
+   *
+   * @param {Uint8Array} file - what the file holds
+   * @return {Promise<number>} the number of outputs whose key images the wallet did not know before
+   */
+  async importKeyImagesFile(file: Uint8Array): Promise<number> {
+    this.assertNoProxy();
+    return this.module.queueTask(async () => {
+      this.assertNotClosed();
+      return new Promise<number>((resolve, reject) => {
+        this.module.import_key_images_file(this.cppAddress, Buffer.from(file).toString("hex"), (found) => {
+          if (typeof found === "string") reject(new MoneroError(found.substring(7)));
+          else resolve(found);
+        });
+      });
+    });
+  }
+
+  /**
+   * Ombre: get the keys file of a watch-only copy of this wallet, as ombre-wallet-cli writes one with save_watch_only.
+   * The copy has the wallet's password.
+   *
+   * @return {Promise<Uint8Array>} what the file holds
+   */
+  async getWatchOnlyKeysFile(): Promise<Uint8Array> {
+    this.assertNoProxy();
+    return this.module.queueTask(async () => {
+      this.assertNotClosed();
+      const { pointer, length } = JSON.parse(this.module.get_keys_file_buffer(this.cppAddress, this.password, true));
+      const file = this.module.HEAPU8.slice(pointer, pointer + length);
+      this.module._free(pointer);
+      return file;
+    });
+  }
+
+  private assertNoProxy(): void {
+    if (this.getWalletProxy()) throw new MoneroError("Not supported by wallets in a worker of the library");
+  }
+
   async getNewKeyImagesFromLastImport(): Promise<MoneroKeyImage[]> {
     if (this.getWalletProxy()) return this.getWalletProxy().getNewKeyImagesFromLastImport();
     throw new MoneroError("Not implemented");

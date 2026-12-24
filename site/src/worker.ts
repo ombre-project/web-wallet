@@ -15,6 +15,7 @@
 import GenUtils from "../../src/main/ts/common/GenUtils";
 import HttpClient from "../../src/main/ts/common/HttpClient";
 import LibraryUtils from "../../src/main/ts/common/LibraryUtils";
+import MoneroMessageSignatureType from "../../src/main/ts/wallet/model/MoneroMessageSignatureType";
 import MoneroNetworkType from "../../src/main/ts/daemon/model/MoneroNetworkType";
 import MoneroRpcConnection from "../../src/main/ts/common/MoneroRpcConnection";
 import MoneroTxWallet from "../../src/main/ts/wallet/model/MoneroTxWallet";
@@ -22,7 +23,22 @@ import MoneroUtils from "../../src/main/ts/common/MoneroUtils";
 import MoneroWalletConfig from "../../src/main/ts/wallet/model/MoneroWalletConfig";
 import MoneroWalletFull from "../../src/main/ts/wallet/MoneroWalletFull";
 import MoneroWalletListener from "../../src/main/ts/wallet/model/MoneroWalletListener";
-import type { About, Account, Calls, Entry, FromPage, FromWorker, Sent, Setup, State } from "./protocol";
+import { Evidence, needs, sortOf } from "./evidence";
+import type {
+  About,
+  Account,
+  Calls,
+  Entry,
+  Finding,
+  From,
+  FromPage,
+  FromWorker,
+  Kind,
+  Proofs,
+  Sent,
+  Setup,
+  State,
+} from "./protocol";
 import { RECEIVERS, SPEEDS, SPENDABLE_AGE } from "./protocol";
 import { Files, holdWallet, Info, readWallet, removeWallet, writeWallet } from "./store";
 
@@ -71,12 +87,36 @@ let gone = ""; // the node that left a question without an answer: the wallet as
 let arrived = 0; // how many pieces of answers came in so far
 let lost = ""; // why the wallet's last request got no answer that it can use, or ""
 const request = HttpClient.request.bind(HttpClient);
-HttpClient.request = async (question) => {
+async function answerTo(question: any): Promise<any> {
   if (mute || gone) throw new Error("no connection to daemon");
   lost = "no connection to daemon";
   const answer = await request({ ...question, onProgress: () => arrived++ });
   if (answer.statusCode === 200) lost = "";
   return answer;
+}
+
+/** How much a public node tells at once (RESTRICTED_… in Ombre's core_rpc_server.cpp): the list in the question, its
+ *  largest length, and the lists in the answer. wallet2 asks for everything that a proof of holdings names in one go. */
+const AT_ONCE = [
+  { path: "/gettransactions", list: "txs_hashes", most: 100, answers: ["txs", "txs_as_hex", "missed_tx"] },
+  { path: "/is_key_image_spent", list: "key_images", most: 5_000, answers: ["spent_status"] },
+];
+HttpClient.request = async (question) => {
+  const limit = AT_ONCE.find(({ path }) => question.uri.endsWith(path));
+  if (!limit) return answerTo(question);
+  const body = JSON.parse(question.body),
+    all: string[] = body[limit.list] ?? []; // wallet2 leaves an empty list out
+  if (all.length <= limit.most) return answerTo(question);
+  let answer: any, whole: any;
+  for (let at = 0; at < all.length; at += limit.most) {
+    const portion = JSON.stringify({ ...body, [limit.list]: all.slice(at, at + limit.most) });
+    answer = await answerTo({ ...question, body: portion });
+    const part = answer.statusCode === 200 ? JSON.parse(answer.body) : {};
+    if (part.status !== "OK") return answer;
+    for (const name of limit.answers) part[name] = [...(whole?.[name] ?? []), ...(part[name] ?? [])];
+    whole = part;
+  }
+  return { ...answer, body: JSON.stringify(whole) };
 };
 // the library ends a request after three minutes, however well its answer comes in; impatiently() does that better
 Object.assign(HttpClient, { CONNECT_TIMEOUT: 0, READ_TIMEOUT: 0 });
@@ -187,10 +227,13 @@ interface Place {
 let own = new Map<string, Place>(); // all addresses of the wallet
 const inside = new Map<string, string>(); // by address with a payment ID: the plain one in it
 
-/** Where an address of the wallet belongs, with a payment ID in it or without; undefined for one of somebody else. */
-const placeOf = (address: string) => own.get(inside.get(address) ?? address);
+/** An address without the payment ID that may be in it, as far as lookInside() has seen it. */
+const plain = (address: string) => inside.get(address) ?? address;
 
-/** Looks for the plain address in one that has a payment ID; placeOf() knows it then. */
+/** Where an address of the wallet belongs, with a payment ID in it or without; undefined for one of somebody else. */
+const placeOf = (address: string) => own.get(plain(address));
+
+/** Looks for the plain address in one that has a payment ID; plain() knows it then. */
 async function lookInside(address: string): Promise<void> {
   if (inside.has(address) || address.length <= state.accounts[0].address.length) return;
   const found = await wallet!.decodeIntegratedAddress(address).catch(() => undefined);
@@ -285,6 +328,9 @@ async function describe(asking = false): Promise<void> {
 
 async function tellAll(asking: boolean): Promise<void> {
   const w = wallet!;
+  // a wallet that can only watch does not see a coin being spent before it has the coin's key image
+  const coins = state.kind === "watching" ? await w.getOutputs({ isSpent: false } as any) : [];
+  const blind = coins.filter((coin) => !coin.getKeyImage());
   own = new Map();
   const accounts = (await w.getAccounts(true)).map((one): Account => {
     const places = one.getSubaddresses() ?? [],
@@ -295,6 +341,9 @@ async function tellAll(asking: boolean): Promise<void> {
       address: places[0]?.getAddress() ?? "",
       balance: one.getBalance() as bigint,
       unlocked: one.getUnlockedBalance() as bigint,
+      unsure: blind
+        .filter((coin) => coin.getAccountIndex() === index)
+        .reduce((sum, coin) => sum + (coin.getAmount() as bigint), 0n),
     };
     for (const place of places)
       own.set(place.getAddress(), { account: about, index: place.getIndex(), label: place.getLabel() ?? "" });
@@ -334,7 +383,7 @@ function newestFirst(entries: Entry[]): Entry[] {
 
 let stored = 0; // when the wallet was stored last, ms since 1970
 let changed = false; // money or addresses changed since then
-let removed = false; // from this browser, for good: nothing may store it again
+let over = false; // it was removed from this browser, or its program broke: nothing may store it again
 
 async function files(): Promise<Files> {
   const [keys, cache] = (await wallet!.getData()).map((data) => new Uint8Array(data as unknown as Uint8Array));
@@ -342,7 +391,7 @@ async function files(): Promise<Files> {
 }
 
 async function store(): Promise<void> {
-  if (removed) return;
+  if (over) return;
   const now = await files();
   try {
     info = { ...info, saved: Date.now() };
@@ -592,18 +641,34 @@ async function opening<T>(work: () => Promise<T>): Promise<T> {
   }
 }
 
+/** What the wallet is made of. */
+async function kindOf(w: MoneroWalletFull): Promise<Kind> {
+  if (await w.isViewOnly()) return "watching";
+  return w.getSeed().then(
+    () => "words",
+    () => "keys", // the view key does not come from the spend key, as it does in a wallet that has words
+  );
+}
+
 /** Takes the wallet that the library made or opened. */
 async function adopt(about: Info, password: string): Promise<void> {
-  if (await wallet!.isViewOnly())
-    throw new Told("These files hold a view-only wallet, which cannot send. This page opens whole wallets only.");
   if ((await wallet!.getMultisigInfo()).getIsMultisig())
     throw new Told("These files hold a multisig wallet, which this page cannot use.");
-  info = about;
+  const kind = await kindOf(wallet!),
+    single = (await wallet!.getPublicSpendKey()) === (await wallet!.getPublicViewKey());
+  if (kind === "watching" && single)
+    throw new Told(
+      "This wallet has a single key, so whoever could watch it with that key could also spend its coins. Restore it from its keys instead (More ways), with this key in both places.",
+      "view",
+    );
+  info = { ...about, kind };
   secret = password;
   paid = readPaid(await wallet!.getAttribute(PAID));
   state = {
     id: about.id,
     name: about.name,
+    kind,
+    single,
     created: about.created,
     phase: "connecting",
     problem: "",
@@ -636,7 +701,7 @@ const fresh = (name: string, backup = 0): Info => ({
 
 const backups = () => ({
   backup: info.backup ?? 0,
-  remind: !info.backup && Date.now() - (info.unreminded ?? 0) > ANOTHER_TIME,
+  remind: info.kind !== "watching" && !info.backup && Date.now() - (info.unreminded ?? 0) > ANOTHER_TIME,
 });
 
 /** Whom the wallet paid, as keepPaid() wrote it. */
@@ -664,8 +729,15 @@ function check(password: string): void {
   if (password !== secret) throw new Told("This is not the wallet's password.");
 }
 
-const notHere = () =>
-  `This is not an address of ${setup.network === "mainnet" ? "Ombre" : `Ombre's ${setup.network}`}. Copy the whole address again.`;
+/** Throws unless this is an address of the network. */
+async function checkAddress(address: string, receiver = 0): Promise<void> {
+  try {
+    await MoneroUtils.validateAddress(address, network());
+  } catch {
+    const whose = setup.network === "mainnet" ? "Ombre" : `Ombre's ${setup.network}`;
+    throw new Told(`This is not an address of ${whose}. Copy the whole address again.`, "address", receiver);
+  }
+}
 
 async function hold(id: string): Promise<void> {
   release = await holdWallet(id);
@@ -679,10 +751,116 @@ async function begin(): Promise<void> {
   void follow();
 }
 
+/** Makes a wallet again from its words or keys, which scans the chain from where the person said. */
+async function comeBack(name: string, password: string, what: Partial<MoneroWalletConfig>, from: From): Promise<void> {
+  if (from.kind === "height") {
+    const height = await findNode(never());
+    if (from.height >= height) throw new Told(`The chain has ${height} blocks. Choose a block below that.`);
+  }
+  await opening(async () => {
+    wallet = await MoneroWalletFull.createWallet(
+      new MoneroWalletConfig({
+        networkType: network(),
+        password,
+        ...what,
+        restoreHeight: from.kind === "height" ? from.height : 0,
+        proxyToWorker: false,
+      }),
+    );
+    if (from.kind === "date") {
+      await findNode(never());
+      await wallet.setDaemonConnection(node(), false);
+      const height = await impatiently(() => wallet!.getHeightByDate(from.year, from.month, from.day));
+      await wallet.setRestoreHeight(Math.max(0, height - BLOCKS_A_DAY)); // whatever the time zone
+    }
+    await adopt(fresh(name), password);
+    await hold(info.id);
+    await begin();
+  });
+}
+
+/** Lets the scan go on at once, after the wallet has forgotten what it scanned. */
+async function scanAnew(target: number, restored: number): Promise<void> {
+  prepared = [];
+  changed = hurry = true;
+  tell({ phase: "scanning", problem: "", target, restored });
+  await describe();
+  wake?.();
+  await store(); // so that the scan goes on also when the page is closed now, or loaded again
+}
+
+// what wallet2 says when the node does not answer, and also when the node does not know a transaction
+const MISSING = /get transaction from daemon|wrong txs count/i;
+
+/** Does `work`, which asks the node for transactions. */
+function lookingUp<T>(work: () => Promise<T>): Promise<T> {
+  return between(async () => {
+    if (!connected) await connect(never());
+    try {
+      return await work();
+    } catch (error) {
+      if (lost || !MISSING.test(message(error))) throw error;
+      throw new Told(
+        "The node does not know this transaction. One that was sent a moment ago can take a minute to get there.",
+        "transaction",
+      );
+    }
+  });
+}
+
+// what is wrong with a proof that was copied in part, or changed
+const BROKEN =
+  /signature (size|decoding|header)|wrong signature size|reserve proof|in the proof|out of bound|received the fund|key derivation|derive subaddress|additional derivations|key has invalid format|is unconfirmed/i;
+
+/** For how many blocks a transaction has been in the chain, 0 while it waits for one. wallet2 says it as well, but for
+ *  some proofs it counts up to a height of the chain that can be half a minute old. */
+async function blocksOf(hash: string): Promise<number> {
+  const signal = AbortSignal.timeout(ANSWER);
+  const answer = await ask(setup.nodes[current], "/gettransactions", { txs_hashes: [hash] }, signal).catch(() => {});
+  const [tx] = answer?.txs ?? [];
+  if (!tx) throw new Error("no connection to daemon"); // it knew the transaction a moment ago
+  return tx.in_pool ? 0 : tx.confirmations;
+}
+
+/** Checks a piece of evidence with this message. */
+async function examine({ proof, transaction, address }: Evidence, text: string): Promise<Finding> {
+  const w = wallet!,
+    sort = sortOf(proof)!;
+  try {
+    if (sort === "spend")
+      return (await w.checkSpendProof(transaction, text, proof)) ? { right: true, sort } : { right: false };
+    if (sort === "signature") {
+      const seen = await w.verifyMessage(text, address, proof);
+      const watcher = seen.getSignatureType() === MoneroMessageSignatureType.SIGN_WITH_VIEW_KEY;
+      return seen.getIsGood() ? { right: true, sort, watcher, old: seen.getIsOld() } : { right: false };
+    }
+    if (sort === "reserve") {
+      const seen = await w.checkReserveProof(address, text, proof);
+      if (!seen.getIsGood()) return { right: false };
+      return { right: true, sort, amount: seen.getTotalAmount(), spent: seen.getUnconfirmedSpentAmount() };
+    }
+    const seen =
+      sort === "key"
+        ? await w.checkTxKey(transaction, proof, address)
+        : await w.checkTxProof(transaction, address, text, proof);
+    if (!seen.getIsGood()) return { right: false };
+    return { right: true, sort, amount: seen.getReceivedAmount(), blocks: await blocksOf(transaction) };
+  } catch (error) {
+    // the transactions in a proof of holdings are in the chain, or it is false
+    if (BROKEN.test(message(error)) || (sort === "reserve" && !lost && MISSING.test(message(error))))
+      return { right: false };
+    throw error;
+  }
+}
+
 const calls: { [K in keyof Calls]: (...given: Parameters<Calls[K]>) => Promise<ReturnType<Calls[K]>> } = {
   async start(given) {
     setup = given;
-    await LibraryUtils.loadWasmModule();
+    const program = await LibraryUtils.loadWasmModule(); // what goes wrong here is said when somebody wants a wallet
+    program.onAbort = (why: string) => giveUp(new Error(why));
+    self.addEventListener("unhandledrejection", ({ reason }) => {
+      if (isBroken(reason)) giveUp(reason); // after an answer of a node, nobody waits for what the program does
+    });
   },
 
   async create(name, password) {
@@ -710,31 +888,28 @@ const calls: { [K in keyof Calls]: (...given: Parameters<Calls[K]>) => Promise<R
   async restore(name, password, words, from) {
     const seed = words.trim().split(/\s+/).join(" "); // the wallet takes them in capitals or small letters
     const count = seed === "" ? 0 : seed.split(" ").length;
-    if (count !== 25) throw new Told(`A wallet has 25 words. These are ${count}.`);
-    if (from.kind === "height") {
-      const height = await findNode(never());
-      if (from.height >= height) throw new Told(`The chain has ${height} blocks. Choose a block below that.`);
-    }
-    await opening(async () => {
-      wallet = await MoneroWalletFull.createWallet(
-        new MoneroWalletConfig({
-          networkType: network(),
-          password,
-          seed,
-          restoreHeight: from.kind === "height" ? from.height : 0,
-          proxyToWorker: false,
-        }),
+    if (count !== 25)
+      throw new Told(
+        `A wallet has 25 words. These are ${count}.${
+          [12, 14, 26].includes(count) // 24 could be one of them too, but are likelier 25 with one left out
+            ? " Wallets of the old Ombre could have so many: legacy.py, among Ombre's sources, turns them into 25 words, or into keys that you can enter here (Back, More ways)."
+            : ""
+        }`,
       );
-      if (from.kind === "date") {
-        await findNode(never());
-        await wallet.setDaemonConnection(node(), false);
-        const height = await impatiently(() => wallet!.getHeightByDate(from.year, from.month, from.day));
-        await wallet.setRestoreHeight(Math.max(0, height - BLOCKS_A_DAY)); // whatever the time zone
-      }
-      await adopt(fresh(name), password);
-      await hold(info.id);
-      await begin();
-    });
+    await comeBack(name, password, { seed }, from);
+  },
+
+  async restoreKeys(name, password, address, spend, view, from) {
+    const primaryAddress = address.replace(/\s/g, "");
+    await checkAddress(primaryAddress);
+    const key = (typed: string, about: About) => {
+      const digits = typed.replace(/\s/g, "").toLowerCase();
+      if (!/^[0-9a-f]{64}$/.test(digits))
+        throw new Told("A private key has 64 characters, each one of 0 to 9 and a to f.", about);
+      return digits;
+    };
+    const whole = spend ? { privateSpendKey: key(spend, "spend") } : {};
+    await comeBack(name, password, { primaryAddress, privateViewKey: key(view, "view"), ...whole }, from);
   },
 
   async openFiles(name, password, keys, cache, stronger, saved) {
@@ -761,16 +936,23 @@ const calls: { [K in keyof Calls]: (...given: Parameters<Calls[K]>) => Promise<R
   prepare(parts, speed) {
     return between(async () => {
       prepared = [];
+      if (state.kind === "watching") throw new Told("This wallet can only watch. It cannot send.");
       if (state.phase !== "ready")
         throw new Told("The wallet has not reached the end of the chain yet. Send when it has.");
       if (parts.length > RECEIVERS) throw new Told(`One payment can have ${RECEIVERS} receivers at most.`);
       for (const [at, { address }] of parts.entries()) {
-        try {
-          await MoneroUtils.validateAddress(address, network());
-        } catch {
-          throw new Told(notHere(), "address", at);
-        }
+        await checkAddress(address, at);
+        await lookInside(address);
       }
+      const others = (address: string) => parts.some((part) => plain(part.address) !== plain(address));
+      const crowded = parts.findIndex(({ address }) => plain(address) !== address && others(address));
+      if (crowded >= 0)
+        throw new Told(
+          // a transaction has one payment ID, encrypted for its receiver, and wallet2 makes none that has several
+          "This address has a payment ID in it, so it can only be paid alone. Send it a payment of its own.",
+          "address",
+          crowded,
+        );
       const order = { accountIndex: account, priority: SPEEDS.indexOf(speed), relay: false } as any;
       const all = parts[0].amount === null;
       const txs = await (all
@@ -791,7 +973,6 @@ const calls: { [K in keyof Calls]: (...given: Parameters<Calls[K]>) => Promise<R
       else for (const part of parts) add(part.address, -part.amount!);
       if ([...sums.values()].some(Boolean)) throw new Error("the signed transactions pay something else");
       prepared = txs;
-      for (const { address } of parts) await lookInside(address);
       return {
         to: parts.map((part) => ({
           address: part.address,
@@ -889,6 +1070,7 @@ const calls: { [K in keyof Calls]: (...given: Parameters<Calls[K]>) => Promise<R
       const w = wallet!;
       return {
         address: await w.getPrimaryAddress(),
+        privateSpend: state.kind === "keys" ? await w.getPrivateSpendKey() : "",
         privateView: await w.getPrivateViewKey(),
         publicView: await w.getPublicViewKey(),
         publicSpend: await w.getPublicSpendKey(),
@@ -920,6 +1102,70 @@ const calls: { [K in keyof Calls]: (...given: Parameters<Calls[K]>) => Promise<R
 
   files() {
     return between(files);
+  },
+
+  watcher() {
+    return between(async () => ({ keys: await wallet!.getWatchOnlyKeysFile(), cache: new Uint8Array(0) }));
+  },
+
+  keyImages() {
+    return between(() => wallet!.exportKeyImagesFile());
+  },
+
+  readKeyImages(file) {
+    return between(async () => {
+      if (state.phase !== "ready")
+        throw new Told("The wallet has not reached the end of the chain yet. Read the key images in when it has.");
+      const found = await wallet!.importKeyImagesFile(file);
+      if (found) await scanAnew(state.target, state.restored); // only a scan finds what was paid before
+      return found;
+    });
+  },
+
+  coins() {
+    return between(async () => Uint8Array.fromHex(await wallet!.exportOutputs(true)));
+  },
+
+  prove(hash, text) {
+    return lookingUp(async (): Promise<Proofs> => {
+      const w = wallet!,
+        key = await w.getTxKey(hash).catch(() => ""), // a wallet that was restored does not have it
+        to = state.history.find((one) => one.hash === hash)?.to ?? [];
+      const payments: Proofs["payments"] = [];
+      for (const address of new Set(key ? to.map((one) => one.address) : []))
+        payments.push({ address, proof: await w.getTxProof(hash, address, text) });
+      return { payments, key, spend: await w.getSpendProof(hash, text) };
+    });
+  },
+
+  proveHoldings(amount, text) {
+    return between(() =>
+      amount === null ? wallet!.getReserveProofWallet(text) : wallet!.getReserveProofAccount(account, amount, text),
+    );
+  },
+
+  sign(of, index, text) {
+    return between(async () => {
+      // without the private spend key, wallet2 would write a signature that is none
+      if (state.kind === "watching") throw new Told("This wallet can only watch. It cannot sign.");
+      return wallet!.signMessage(text, MoneroMessageSignatureType.SIGN_WITH_SPEND_KEY, of, index);
+    });
+  },
+
+  check(evidence) {
+    const sort = sortOf(evidence.proof)!;
+    return (sort === "signature" ? between : lookingUp)(async () => {
+      if (needs(sort, "transaction") && !/^[0-9a-f]{64}$/i.test(evidence.transaction))
+        throw new Told("The number of a transaction has 64 characters, each one of 0 to 9 and a to f.", "transaction");
+      if (needs(sort, "address")) await checkAddress(evidence.address);
+      // a text that is copied easily brings an empty line or a space along, or loses the line end that a file has:
+      // ombre-wallet-cli signs files
+      const { message: text } = evidence,
+        texts = new Set([text, text.trim(), ...(sort === "signature" ? [`${text.trim()}\n`] : [])]);
+      let finding: Finding = { right: false };
+      for (const one of texts) if (!finding.right) finding = await examine(evidence, one);
+      return finding;
+    });
   },
 
   noteBackup(saved) {
@@ -995,19 +1241,14 @@ const calls: { [K in keyof Calls]: (...given: Parameters<Calls[K]>) => Promise<R
       } finally {
         clearInterval(stop);
       }
-      prepared = [];
-      changed = hurry = true;
-      tell({ phase: "scanning", problem: "", target: end, restored: from });
-      await describe();
-      wake?.();
-      await store(); // so that the scan goes on also when the page is closed now, or loaded again
+      await scanAnew(end, from);
     });
   },
 
   remove() {
     return between(async () => {
       await removeWallet(info.id);
-      removed = true;
+      over = true;
       following = false;
     });
   },
@@ -1037,6 +1278,17 @@ function openFrom(password: string, keysData: Uint8Array, cacheData: Uint8Array)
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+/** Ends the wallet when its program broke, which it should never do: what it holds cannot be trusted any more. The page
+ *  hears of an error that nobody catches, throws this worker away, and says that the wallet stopped. */
+function giveUp(error: Error): void {
+  over = true;
+  following = false;
+  setTimeout(() => {
+    throw error;
+  });
+}
+const isBroken = (error: unknown): error is Error => error instanceof WebAssembly.RuntimeError;
+
 /** The messages of the library and of Ombre's wallet code that people can meet, in words for them. */
 const KNOWN: [RegExp, string, About?][] = [
   [/invalid password/i, "This password does not open the wallet."],
@@ -1049,19 +1301,41 @@ const KNOWN: [RegExp, string, About?][] = [
   [/not enough money|tx not possible/i, "The wallet does not hold that much, counting the fee.", "amount"],
   [
     /refused the transaction: double spend/i,
-    "The node refused the payment, because its coins are spent already. Another wallet with the same 25 words may have spent them.",
+    "The node refused the payment, because its coins are spent already. A copy of this wallet, in another browser or program, may have spent them.",
   ],
   [/does not correspond to/i, "These two files do not belong to the same wallet."],
   [/deserialize keys|must load keys|input stream error/i, "These are not the files of a wallet, or they are damaged."],
   [/date is in the future/i, "The chain has no block from that day yet. Choose an earlier one."],
   [
+    /spend key does not match/i,
+    "This private spend key does not belong to this address. Compare both; it must be the wallet's main address.",
+    "spend",
+  ],
+  [
+    /view key does not match/i,
+    "This private view key does not belong to this address. Compare both; it must be the wallet's main address.",
+    "view",
+  ],
+  [/verify secret spend key/i, "No wallet can have this private spend key. Compare it again.", "spend"],
+  [/verify secret view key/i, "No wallet can have this private view key. Compare it again.", "view"],
+  [/not a file of key images/i, "This is not a file with key images."],
+  [/key images of another wallet/i, "These key images are of another wallet, or the file is damaged."],
+  [
+    /signed key images|larger than known outputs|signature check failed/i,
+    "These key images do not fit the coins that this wallet knows. The other wallet may have scanned the chain from an earlier block, or further. Let this one scan it again from the same block (Missing coins).",
+  ],
+  [/zero balance/i, "This wallet holds nothing that it could prove."],
+  [/not enough balance in this account/i, "This account does not hold that much.", "amount"],
+  [/must not be a subaddress/i, "This proof needs the main address of the wallet that made it.", "address"],
+  [/generated by this wallet|belong to us/i, "This wallet did not make this transaction."],
+  [
     /reorg exceeds/i,
-    "This node's chain differs from the one that the wallet has scanned, by more than 100 blocks. If that lasts, scan the chain again (Settings, Missing coins), or remove the wallet from this browser and restore it from its 25 words.",
+    "This node's chain differs from the one that the wallet has scanned, by more than 100 blocks. If that lasts, scan the chain again (Settings, Missing coins), or remove the wallet from this browser and restore it.",
   ],
   [/no unlocked balance/i, "Nothing in this account can be spent right now."],
   [
     /single payment id/i,
-    "Two of these addresses have a payment ID in them, and one payment can have only one. Pay them one after the other.",
+    "These addresses have different payment IDs in them, and one payment can have only one. Pay them one after the other.",
   ],
   [
     /not enough outputs to use/i,
@@ -1075,6 +1349,7 @@ const KNOWN: [RegExp, string, About?][] = [
 
 function explain(error: unknown): Told {
   if (error instanceof Told) return error;
+  if (wallet && isBroken(error)) giveUp(error);
   const text = message(error);
   const known = KNOWN.find(([pattern]) => pattern.test(text));
   return known ? new Told(known[1], known[2]) : new Told(text);

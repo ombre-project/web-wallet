@@ -97,6 +97,8 @@ namespace monero_wasm_bridge
   void import_outputs(int handle, const string& outputs_hex, emscripten::val callback);
   void export_key_images(int handle, bool all, emscripten::val callback);
   void import_key_images(int handle, const string& key_images_str, emscripten::val callback);
+  void export_key_images_file(int handle, emscripten::val callback); // Ombre
+  void import_key_images_file(int handle, const string& file_hex, emscripten::val callback); // Ombre
   //  emscripten::function("get_new_key_images_from_last_import", &monero_wasm_bridge::get_new_key_images_from_last_import);
   void freeze_output(int handle, const string& key_image, emscripten::val callback);
   void thaw_output(int handle, const string& key_image, emscripten::val callback);

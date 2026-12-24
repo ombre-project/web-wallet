@@ -3,10 +3,24 @@
  * <name>.keys and <name>: wallet2 encrypts both with the wallet's password before they get here. Its name and dates are
  * not secret.
  */
+import type { Kind } from "./protocol";
+
+// base64 and hex are in every browser of 2026, but not yet in TypeScript 5.2's libraries
+declare global {
+  interface Uint8Array {
+    toBase64(): string;
+    toHex(): string;
+  }
+  interface Uint8ArrayConstructor {
+    fromBase64(text: string): Uint8Array;
+    fromHex(text: string): Uint8Array;
+  }
+}
 
 export interface Info {
   id: string;
   name: string;
+  kind?: Kind; // missing if an earlier version of this page stored it, and nobody has opened it since
   network: string;
   created: number; // ms since 1970
   saved: number;

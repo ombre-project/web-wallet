@@ -5,7 +5,7 @@ import { site } from "./config";
 import { h, put, write } from "./dom";
 import { historyPanel } from "./history";
 import { button, count, fromText, money, named, number, span } from "./parts";
-import { Entry, SPENDABLE_AGE, State } from "./protocol";
+import { Account, Entry, SPENDABLE_AGE, State } from "./protocol";
 import { receivePanel } from "./receive";
 import { sendPanel } from "./send";
 import { settingsPanel } from "./settings";
@@ -18,9 +18,10 @@ export function walletScreen(app: App): Screen {
   const status = h("p", { class: "status" }),
     trouble = h("p", { class: "problem", role: "alert" });
   const spoken = h("p", { class: "unseen", role: "status" }); // only what a screen reader should say aloud
+  const watching = app.state!.kind === "watching";
   const settings = settingsPanel(app);
   const panels: Record<string, Panel> = {
-    Send: sendPanel(app),
+    ...(watching ? {} : { Send: sendPanel(app) }),
     Receive: receivePanel(app),
     History: historyPanel(app),
     Settings: settings,
@@ -40,6 +41,22 @@ export function walletScreen(app: App): Screen {
   };
   const speed = new Speed();
   const accounts = accountSwitch(app);
+  const badge = h("p", { class: "badge", hidden: !watching }, "Watch-only (cannot send)");
+  const unsure = h("span");
+  const doubt = h(
+    "p",
+    { class: "doubt" },
+    unsure,
+    " ",
+    button(
+      "Read key images in",
+      () => {
+        open("Settings");
+        settings.show("Key images");
+      },
+      "quiet",
+    ),
+  );
   const reminder = h(
     "p",
     { class: "reminder" },
@@ -70,15 +87,21 @@ export function walletScreen(app: App): Screen {
     }
     if (change.accounts) {
       accounts.update(state);
-      const total = state.accounts.reduce((sum, one) => sum + one.balance, 0n);
+      const sum = (of: (one: Account) => bigint) => state.accounts.reduce((all, one) => all + of(one), 0n);
       write(
         all,
         state.accounts.length > 1
-          ? `All ${count(state.accounts.length, "account")} together hold ${amountText(total)} OMB.`
+          ? `All ${count(state.accounts.length, "account")} together hold ${amountText(sum((one) => one.balance))} OMB.`
           : "",
       );
+      const blind = sum((one) => one.unsure);
+      doubt.hidden = !blind;
+      write(
+        unsure,
+        `${amountText(blind)} OMB ${state.accounts.length > 1 ? "in all accounts" : "of this"} may be spent already. This wallet sees what comes in; what is paid out, it sees only with key images.`,
+      );
     }
-    reminder.hidden = !state.remind || !state.history.length; // a wallet without a payment has its 25 words
+    reminder.hidden = !state.remind || !state.history.length; // without a payment there is nothing to lose
     speed.see(state);
     write(status, statusText(state, speed));
     if (change.phase) write(spoken, state.phase === "scanning" ? "Scanning the chain." : statusText(state, speed));
@@ -96,10 +119,12 @@ export function walletScreen(app: App): Screen {
       "main",
       {},
       name,
+      badge,
       accounts.element,
       balance,
       free,
       all,
+      doubt,
       status,
       spoken,
       trouble,

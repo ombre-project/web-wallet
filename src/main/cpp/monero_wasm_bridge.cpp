@@ -788,6 +788,23 @@ void monero_wasm_bridge::import_key_images(int handle, const string& key_images_
   }
 }
 
+// Ombre: an error begins with "error: ", as in get_tx_proof()
+void monero_wasm_bridge::export_key_images_file(int handle, emscripten::val callback) {
+  try {
+    callback(((monero_wallet_full*) handle)->export_key_images_file());
+  } catch (exception& e) {
+    callback(string("error: ") + string(e.what()));
+  }
+}
+
+void monero_wasm_bridge::import_key_images_file(int handle, const string& file_hex, emscripten::val callback) {
+  try {
+    callback((double) ((monero_wallet_full*) handle)->import_key_images_file(file_hex));
+  } catch (exception& e) {
+    callback(string("error: ") + string(e.what()));
+  }
+}
+
 //  emscripten::function("get_new_key_images_from_last_import", &monero_wasm_bridge::get_new_key_images_from_last_import);
 
 void monero_wasm_bridge::freeze_output(int handle, const string& key_image, emscripten::val callback) {

@@ -79,6 +79,8 @@ EMSCRIPTEN_BINDINGS(module)
   emscripten::function("import_outputs", &monero_wasm_bridge::import_outputs);
   emscripten::function("export_key_images", &monero_wasm_bridge::export_key_images);
   emscripten::function("import_key_images", &monero_wasm_bridge::import_key_images);
+  emscripten::function("export_key_images_file", &monero_wasm_bridge::export_key_images_file); // Ombre
+  emscripten::function("import_key_images_file", &monero_wasm_bridge::import_key_images_file); // Ombre
 //  emscripten::function("get_new_key_images_from_last_import", &monero_wasm_bridge::get_new_key_images_from_last_import);
   emscripten::function("freeze_output", &monero_wasm_bridge::freeze_output);
   emscripten::function("thaw_output", &monero_wasm_bridge::thaw_output);

@@ -566,7 +566,7 @@ class Pages(c46.Wallets):
         return [
             tuple(one)
             for one in page.run(
-                "[...document.querySelectorAll('.history summary')].map(e => ["
+                "[...document.querySelectorAll('.history > li > details > summary')].map(e => ["
                 "[...e.querySelector('.what').childNodes].filter(x => x.nodeType === 3).map(x => x.data).join(''),"
                 "e.querySelector('.written')?.textContent ?? '', e.lastElementChild.textContent])"
             )
@@ -1591,9 +1591,7 @@ def sending(t: Pages) -> None:
     page.click("Check the payment")
     two_ids = t.problem(page)
     check(
-        full
-        and fifteen["To all 15 receivers"] == shown(sum(range(1, 16)))
-        and "one payment can have only one" in two_ids,
+        full and fifteen["To all 15 receivers"] == shown(sum(range(1, 16))) and "it can only be paid alone" in two_ids,
         "a payment has fifteen receivers at most; two addresses with payment IDs are refused in one payment",
         f"{full} {fifteen.get('To all 15 receivers')} {two_ids!r}",
     )
@@ -2459,6 +2457,22 @@ def maintenance(t: Pages) -> None:
 
 
 # ---------------------------------------------------------------- 14: on a phone
+def misfits(page) -> list:
+    """The width of the page and of its window, what stands out of a phone's screen, and fields that are too narrow to read
+    what one types; nothing if all is well."""
+    out = page.run("""(() => {
+      const page = document.documentElement;
+      const out = [...document.querySelectorAll("#page *")].filter((e) => {
+        const box = e.getBoundingClientRect();
+        const narrow = e.matches("textarea, select, input:not([type=radio], [type=checkbox])") && box.width < 100;
+        return box.width && (box.right > 360.5 || box.left < -0.5 || narrow) && !e.closest(".unseen")
+          && getComputedStyle(e).visibility !== "hidden";
+      }).map((e) => `${e.tagName}.${e.className} ${e.textContent.slice(0, 30)}`);
+      return [page.scrollWidth, innerWidth, ...out.slice(0, 3)];
+    })()""")
+    return out if out[0] > 360 or len(out) > 2 or out[1] != 360 else []
+
+
 def phone(t: Pages) -> None:
     """The page on a phone"""
     page = t.open(WATCH)
@@ -2477,16 +2491,7 @@ def phone(t: Pages) -> None:
     wide = {}
 
     def fits(name: str) -> None:
-        out = page.run("""(() => {
-          const page = document.documentElement;
-          const out = [...document.querySelectorAll("#page *")].filter((e) => {
-            const box = e.getBoundingClientRect();
-            return box.width && (box.right > 360.5 || box.left < -0.5) && getComputedStyle(e).visibility !== "hidden"
-              && !e.closest(".unseen");
-          }).map((e) => `${e.tagName}.${e.className} ${e.textContent.slice(0, 30)}`);
-          return [page.scrollWidth, innerWidth, ...out.slice(0, 3)];
-        })()""")
-        if out[0] > 360 or len(out) > 2 or out[1] != 360:
+        if out := misfits(page):
             wide[name] = out
 
     fits("start")
@@ -2602,7 +2607,12 @@ def defences(t: Pages) -> None:
     )
 
 
-def page_checks(args, record: dict, expect) -> None:
+PARTS = [library_links, settings, own_nodes, silent_nodes, lock_times, addresses, sending, history, accounts, backups]
+PARTS += [maintenance, phone, defences]
+
+
+def page_checks(args, record: dict, expect, parts: list) -> None:
+    """Runs `parts` with the programs, a site and a browser that has a camera."""
     browser_name = args.browser or next((b for b in c45.BROWSERS if shutil.which(b)), None)
     if not check(
         browser_name is not None and shutil.which(browser_name) is not None,
@@ -2646,8 +2656,6 @@ def page_checks(args, record: dict, expect) -> None:
             t.expect_sub = lambda key, account, index: next(
                 s[2] for s in expect.wallet("testnet", key, "0" * 16)["subaddresses"] if s[:2] == [account, index]
             )
-            parts = [library_links, settings, own_nodes, silent_nodes, lock_times, addresses, sending, history]
-            parts += [accounts, backups, maintenance, phone, defences]
             for part in parts:
                 if args.only and part.__name__ not in args.only:
                     continue
@@ -2661,10 +2669,9 @@ def page_checks(args, record: dict, expect) -> None:
         live_server.server_close()
 
 
-def main() -> int:
-    p = argparse.ArgumentParser(
-        description="Commit 4.7 check: what the wallet page can do besides, in a real browser against a private testnet."
-    )
+def begin(about: str) -> argparse.Namespace:
+    """The options of a check, once what it needs is there, and an empty folder for it (WORK)."""
+    p = argparse.ArgumentParser(description=about)
     p.add_argument("--ombre", required=True, help="Ombre's source folder, with its programs in build/release/bin")
     p.add_argument("--ombre-bin", help="Ombre's programs (default <Ombre source>/build/release/bin)")
     p.add_argument("--chain", default=str(tn.CHAIN), help=f"the test chain (default {tn.CHAIN})")
@@ -2682,17 +2689,22 @@ def main() -> int:
         sys.exit("Run this from the web wallet's source folder.")
     if not Path("build/site-parts/reader.js").is_file():
         sys.exit("build/site-parts is not built, or by an older commit: run bin/build_all.sh first.")
-    record_file = Path(args.chain) / "chain.json"
-    if not record_file.is_file():
+    if not (Path(args.chain) / "chain.json").is_file():
         sys.exit(f"The test chain is not built in {args.chain}: run tests/ombre/run-tests.py chain first.")
     shutil.rmtree(WORK, ignore_errors=True)
     WORK.mkdir(parents=True)
-    for part in (bundles, site_files, qr_codes):
+    return args
+
+
+def run(args, alone: list, parts: list) -> int:
+    """Runs what needs no browser and then the parts that do, and says what came of it."""
+    for part in alone:
         if not args.only or part.__name__ in args.only:
             with Section(part.__name__):
                 part(args)
     with Section("page_checks"):
-        page_checks(args, json.loads(record_file.read_text()), c45.Expect(args.ombre))
+        record = json.loads((Path(args.chain) / "chain.json").read_text())
+        page_checks(args, record, c45.Expect(args.ombre), parts)
     c45.stop_leftovers(str((WORK / "browser").resolve()))
     c45.wait_for_group()
     failed = [name for ok, name in c45.results if not ok]
@@ -2704,6 +2716,11 @@ def main() -> int:
     if not args.keep:
         shutil.rmtree(WORK, ignore_errors=True)
     return 0
+
+
+def main() -> int:
+    about = "Commit 4.7 check: what the wallet page can do besides, in a real browser against a private testnet."
+    return run(begin(about), [bundles, site_files, qr_codes], PARTS)
 
 
 if __name__ == "__main__":

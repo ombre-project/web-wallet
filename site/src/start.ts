@@ -1,12 +1,16 @@
-/** The screens before a wallet is open: the wallets of this browser, a new one, one from its 25 words or its files. */
+/** The screens before a wallet is open: the wallets of this browser, a new one, one from its 25 words, its keys or files. */
 import type { App, Screen } from "./app";
 import { readBackup } from "./backup";
 import { site } from "./config";
 import { h, put } from "./dom";
 import {
+  answers,
   button,
+  copiedField,
   dayText,
+  Field,
   field,
+  fold,
   form,
   forPasswordManagers,
   isShort,
@@ -14,9 +18,10 @@ import {
   newPasswordFields,
   newWalletFields,
   number,
+  SOURCES,
   Wrong,
 } from "./parts";
-import type { From, Words } from "./protocol";
+import type { From, Kind, Words } from "./protocol";
 import { Problem } from "./session";
 import { holdWallet, Info, listWallets, removeWallet } from "./store";
 
@@ -36,7 +41,16 @@ export async function startScreen(app: App): Promise<Screen> {
     h(
       "li",
       {},
-      h("div", {}, h("strong", {}, wallet.name), h("span", { class: "hint" }, `Last used on ${dayText(wallet.saved)}`)),
+      h(
+        "div",
+        {},
+        h("strong", {}, wallet.name),
+        h(
+          "span",
+          { class: "hint" },
+          `${wallet.kind === "watching" ? "Watch-only. " : ""}Last used on ${dayText(wallet.saved)}`,
+        ),
+      ),
       button("Open", () => app.show(unlockScreen(app, wallet)), "main"),
     ),
   );
@@ -56,6 +70,16 @@ export async function startScreen(app: App): Promise<Screen> {
       button("Create a new wallet", () => app.show(createScreen(app)), wallets.length ? "" : "main"),
       button("Restore a wallet from its 25 words", () => app.show(restoreScreen(app))),
       button("Open a backup or wallet files", () => app.show(filesScreen(app))),
+    ),
+    fold(
+      "More ways",
+      "",
+      h(
+        "div",
+        { class: "ways" },
+        button("Restore a wallet from its keys", () => app.show(keysScreen(app, "keys"))),
+        button("Watch a wallet that this device cannot spend from", () => app.show(keysScreen(app, "watching"))),
+      ),
     ),
     h(
       "details",
@@ -166,75 +190,53 @@ function checkScreen(app: App, made: Words): Screen {
   );
 }
 
-export function restoreScreen(app: App): Screen {
-  const words = field(
-    "The 25 words",
-    h("textarea", {
-      rows: 4,
-      class: "seed",
-      autocomplete: "off",
-      autocapitalize: "none",
-      spellcheck: false,
-      translate: false,
-    }),
-    "In their order, with spaces between them.",
-  );
-  words.input.setAttribute("data-gramm", "false"); // a writing assistant would send them to its server
-  const choose = (value: string, label: string, hint: string, more: Node | null = null) => {
-    const radio = h("input", { type: "radio", name: "from", value, checked: value === "start" });
-    return {
-      radio,
-      row: h(
-        "div",
-        { class: "choice" },
-        h("label", {}, radio, h("span", {}, label, h("span", { class: "hint" }, hint))),
-        more,
-      ),
-    };
-  };
+/** Where a wallet that existed before starts to scan the chain; `source` says where people find the number of a block. */
+function scanFrom(source: string): { row: HTMLElement; read(): From } {
   const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
   const date = field("Day", h("input", { type: "date", max: today }));
   const block = field("Block", h("input", { type: "text", inputMode: "numeric", autocomplete: "off" }));
-  const choices = [
-    choose(
-      "start",
-      "the first block",
-      "Finds every coin, also those that moved over from the old chain. Takes longest.",
-    ),
-    choose("date", "a day", "One before the wallet got its first coin.", date.row),
-    choose("height", "a block", "The number that you wrote down with the words.", block.row),
-  ];
-  const follow = () => choices.forEach(({ radio, row }) => row.classList.toggle("chosen", radio.checked));
-  choices.forEach(({ radio }) => radio.addEventListener("change", follow));
-  follow();
-  const from = (): From => {
-    if (choices[1].radio.checked) {
-      const [year, month, dayOfMonth] = date.input.value.split("-").map(Number);
-      if (!year || !month || !dayOfMonth) throw new Wrong(date, "Choose a day.");
-      if (date.input.value > today) throw new Wrong(date, "This day has not come yet.");
-      return { kind: "date", year, month, day: dayOfMonth };
-    }
-    if (choices[2].radio.checked) {
-      const typed = block.input.value.replace(/[\s,]/g, "");
-      if (!/^\d{1,9}$/.test(typed)) throw new Wrong(block, "Enter the number of a block, such as 12000.");
-      return { kind: "height", height: Number(typed) };
-    }
-    return { kind: "start" };
+  const from = answers("Scan the chain from", [
+    {
+      value: "start",
+      label: "the first block",
+      hint: "Finds every coin, also those that moved over from the old chain. Takes longest.",
+    },
+    { value: "date", label: "a day", hint: "One before the wallet got its first coin.", more: date },
+    { value: "height", label: "a block", hint: source, more: block },
+  ]);
+  return {
+    row: from.row,
+    read() {
+      if (from.chosen() === "date") {
+        const [year, month, day] = date.input.value.split("-").map(Number);
+        if (!year || !month || !day) throw new Wrong(date, "Choose a day.");
+        if (date.input.value > today) throw new Wrong(date, "This day has not come yet.");
+        return { kind: "date", year, month, day };
+      }
+      if (from.chosen() === "height") {
+        const typed = block.input.value.replace(/[\s,]/g, "");
+        if (!/^\d{1,9}$/.test(typed)) throw new Wrong(block, "Enter the number of a block, such as 12000.");
+        return { kind: "height", height: Number(typed) };
+      }
+      return { kind: "start" };
+    },
   };
-  const about = newWalletFields(app.freeName());
+}
+
+export function restoreScreen(app: App): Screen {
+  const words = copiedField("The 25 words", 4, "In their order, with spaces between them.");
+  words.input.className = "seed";
+  const from = scanFrom("The number that you wrote down with the words."),
+    about = newWalletFields(app.freeName());
   return screen(
     title("Restore a wallet"),
     form(
-      [
-        words.row,
-        h("fieldset", { class: "choices" }, h("legend", {}, "Scan the chain from"), ...choices.map(({ row }) => row)),
-        ...about.rows,
-      ],
+      [words.row, from.row, ...about.rows],
       "Restore wallet",
       "Restoring the wallet…",
       async (say) => {
         if (!words.input.value.trim()) throw new Wrong(words, "Enter the 25 words.");
-        const start = from(),
+        const start = from.read(),
           { name, password } = about.read();
         await app.program(say);
         await app.session.call("restore", name, password, words.input.value, start);
@@ -244,6 +246,56 @@ export function restoreScreen(app: App): Screen {
     ),
   );
 }
+
+/** A whole wallet from its address and both private keys, or one that can only watch, from the address and the view key. */
+export function keysScreen(app: App, kind: "keys" | "watching"): Screen {
+  const watching = kind === "watching";
+  const digits = "64 characters, each one of 0 to 9 and a to f.";
+  const address = copiedField("Address", 3, "The main address of the wallet."),
+    spend = copiedField("Private spend key", 2, `${digits} Whoever has it can take the coins.`),
+    view = copiedField(
+      "Private view key",
+      2,
+      watching ? `${digits} It shows what comes in, and cannot spend.` : digits,
+    );
+  const from = scanFrom("The number that the wallet shows beside its keys."),
+    about = newWalletFields(app.freeName(watching ? "Watched wallet" : undefined));
+  const at: Record<string, Field<HTMLTextAreaElement>> = { address, spend, view };
+  return screen(
+    title(watching ? "Watch a wallet" : "Restore a wallet from its keys"),
+    h(
+      "p",
+      { class: "lead" },
+      watching
+        ? "See on this device what comes into a wallet that is somewhere else. This one cannot send, so nobody who gets hold of it can take the coins."
+        : "For a wallet that has no 25 words, such as one of the old Ombre: legacy.py, among Ombre's sources, makes these keys of its words.",
+    ),
+    form(
+      [address.row, watching ? null : spend.row, view.row, from.row, ...about.rows],
+      watching ? "Watch wallet" : "Restore wallet",
+      watching ? "Opening the wallet…" : "Restoring the wallet…",
+      async (say) => {
+        if (!address.input.value.trim()) throw new Wrong(address, "Enter the wallet's address.");
+        if (!watching && !spend.input.value.trim()) throw new Wrong(spend, "Enter the private spend key.");
+        if (!view.input.value.trim()) throw new Wrong(view, "Enter the private view key.");
+        const start = from.read(),
+          { name, password } = about.read();
+        await app.program(say);
+        const typed = [address, spend, view].map((one) => one.input.value) as [string, string, string];
+        try {
+          await app.session.call("restoreKeys", name, password, ...typed, start);
+        } catch (error) {
+          throw error instanceof Problem && at[error.about] ? new Wrong(at[error.about], error.message) : error;
+        }
+        app.opened();
+      },
+      button("Back", () => app.home()),
+    ),
+  );
+}
+
+/** The screen that makes a wallet of this kind again. */
+const againScreen = (app: App, kind: Kind) => (kind === "words" ? restoreScreen(app) : keysScreen(app, kind));
 
 export function filesScreen(app: App): Screen {
   const keys = field("Keys file or backup file", h("input", { type: "file" }), "Its name ends in .keys or .ombre.");
@@ -346,6 +398,7 @@ export function filesScreen(app: App): Screen {
 }
 
 export function unlockScreen(app: App, wallet: Info): Screen {
+  const { kind = "words" } = wallet;
   const password = field("Password", h("input", { type: "password", autocomplete: "current-password" }));
   const forgotten = h("div", {});
   put(
@@ -358,12 +411,12 @@ export function unlockScreen(app: App, wallet: Info): Screen {
           h(
             "p",
             {},
-            "Nobody can read this copy without its password. Restore the wallet from its 25 words, with a new password, and then remove this copy.",
+            `Nobody can read this copy without its password. Restore the wallet from its ${SOURCES[kind]}, with a new password, and then remove this copy.`,
           ),
           h(
             "div",
             { class: "buttons" },
-            button("Restore from the 25 words", () => app.show(restoreScreen(app))),
+            button(`Restore from the ${SOURCES[kind]}`, () => app.show(againScreen(app, kind))),
             button("Remove this copy", () => app.show(removeScreen(app, wallet)), "danger"),
           ),
         ),
@@ -395,13 +448,16 @@ export function unlockScreen(app: App, wallet: Info): Screen {
 
 /** Removes a wallet that nobody can open any more. */
 function removeScreen(app: App, wallet: Info): Screen {
+  const { kind = "words" } = wallet;
   const sure = h("input", { type: "checkbox" });
   return screen(
     title(`Remove ${named(wallet.name)} from this browser`),
     h(
       "p",
       { class: "lead" },
-      "The wallet's files in this browser are deleted. Its coins stay on the chain, and only the 25 words or a backup file can reach them.",
+      kind === "watching"
+        ? "The wallet's files in this browser are deleted. Its coins are not touched: the wallet that can spend them is somewhere else."
+        : `The wallet's files in this browser are deleted. Its coins stay on the chain, and only the ${SOURCES[kind]} or a backup file can reach them.`,
     ),
     form(
       [
@@ -409,7 +465,7 @@ function removeScreen(app: App, wallet: Info): Screen {
           "label",
           { class: "check" },
           sure,
-          h("span", {}, "I have the 25 words of this wallet, or I do not need it any more."),
+          h("span", {}, `I have the ${SOURCES[kind]} of this wallet, or I do not need it any more.`),
         ),
       ],
       "Remove wallet",

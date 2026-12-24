@@ -205,6 +205,24 @@ namespace monero {
     int import_outputs(const std::string& outputs_hex) override;
     std::shared_ptr<monero_key_image_export_result> export_key_images(bool all = false) const override;
     std::shared_ptr<monero_key_image_import_result> import_key_images(const std::vector<std::shared_ptr<monero_key_image>>& key_images, uint64_t offset = 0) override;
+
+    /**
+     * Ombre: all key images of the wallet, as the file that ombre-wallet-cli writes with export_key_images.
+     *
+     * @return what the file holds, in hex format
+     */
+    std::string export_key_images_file() const;
+
+    /**
+     * Ombre: take in such a file, in a watch-only wallet. No node is asked what is spent. Instead, if the file brings
+     * anything new, the wallet forgets what it has scanned: the next sync() starts again at its restore height, and finds
+     * everything that these key images paid. The wallet recognizes them in every later scan, too.
+     *
+     * @param file_hex is what the file holds, in hex format
+     * @return the number of outputs whose key images the wallet did not know before
+     */
+    uint64_t import_key_images_file(const std::string& file_hex);
+
     void freeze_output(const std::string& key_image) override;
     void thaw_output(const std::string& key_image) override;
     bool is_output_frozen(const std::string& key_image) override;

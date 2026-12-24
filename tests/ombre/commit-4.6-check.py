@@ -1221,7 +1221,8 @@ def failing_nodes(t: Wallets) -> None:
     late.wait("document.querySelector('.history li')", "an entry")
     late.click("Sent")
     entries = late.run(
-        "[...document.querySelectorAll('.history summary')].map(e => e.innerText.trim().split('\\n').at(-1))"
+        "[...document.querySelectorAll('.history > li > details > summary')]"
+        ".map(e => e.innerText.trim().split('\\n').at(-1))"
     )
     check(
         entries == ["amount not known", "+" + shown(COIN)]
@@ -1458,7 +1459,7 @@ def others_and_mishaps(t: Wallets) -> None:
 
     page.wait_text(f"Up to date at block {replace(100):,}", 60)
     replace(101)
-    page.wait_text("remove the wallet from this browser and restore it from its 25 words", 60)
+    page.wait_text("remove the wallet from this browser and restore it.", 60)
     check(True, "when other blocks replace the last 100, the wallet follows, and beyond that the page says what to do")
     page.close()
     t.browser.worker_script = ""

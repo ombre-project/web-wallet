@@ -45,7 +45,7 @@ LOGS = Path("build/logs")
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")             # colour codes in the programs' log lines
 WIDTH = 100                                         # longest start line
 CHECKS_FOLDER = "tests/ombre"                       # the checks, beside this runner
-CHECKS = ("commit-4.7-check.py", "commit-4.6-check.py", "commit-4.5-check.py")      # newest first
+CHECKS = ("commit-4.8-check.py", "commit-4.7-check.py", "commit-4.6-check.py", "commit-4.5-check.py")  # newest first
 CHAIN_BUILDER = f"{CHECKS_FOLDER}/ombre_testnet.py"
 PASSED = ("PASS", "SKIP")
 

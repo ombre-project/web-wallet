@@ -21,6 +21,7 @@ import {
   saveFile,
   timeText,
 } from "./parts";
+import { provingPart } from "./proofs";
 import type { Entry } from "./protocol";
 
 const PAGE = 50; // entries shown at first, and with every "Show more"
@@ -68,6 +69,7 @@ class Row {
     h("textarea", { rows: 2, maxLength: 1000, dir: "auto", class: "note" }),
     "Only you see it. The wallet keeps it, encrypted.",
   );
+  private readonly proofs: ReturnType<typeof provingPart>;
 
   constructor(app: App, hash: string) {
     const stamp = () => {
@@ -86,10 +88,17 @@ class Row {
       },
       button("Insert date and time", stamp),
     );
-    this.element = h("li", {}, h("details", {}, this.summary, this.facts, keep));
+    this.proofs = provingPart(app, hash);
+    this.element = h("li", {}, h("details", {}, this.summary, this.facts, keep, this.proofs.element));
   }
 
-  update(entry: Entry, height: number, accounts: number): void {
+  /** Puts away what was made here. */
+  leave(): void {
+    this.proofs.leave();
+  }
+
+  /** `accounts` is how many the wallet has, and `watching` whether it can only watch. */
+  update(entry: Entry, height: number, accounts: number, watching: boolean): void {
     const now = stage(entry, height),
       drawn = [
         now,
@@ -99,6 +108,7 @@ class Row {
     if (drawn === this.drawn) return;
     this.drawn = drawn;
     this.element.className = entry.failed ? "failed" : "";
+    this.proofs.element.hidden = watching || entry.failed || !FILTERS.sent(entry);
     put(
       this.summary,
       h(
@@ -215,12 +225,12 @@ export function historyPanel(app: App): Panel {
   const tools = fold("Search and export", "", h("div", { class: "pair" }, kind.row, words.row), found, save);
 
   const draw = () => {
-    const { history, height, accounts } = app.state!,
+    const { history, height, accounts, kind } = app.state!,
       all = matching();
     const wanted = all.slice(0, shown).map((entry) => {
       const row = rows.get(entry.hash) ?? new Row(app, entry.hash);
       rows.set(entry.hash, row);
-      row.update(entry, height, accounts.length);
+      row.update(entry, height, accounts.length, kind === "watching");
       return row.element;
     });
     // rows that stay are not touched, so that the one somebody reads keeps its place and its focus
@@ -257,5 +267,9 @@ export function historyPanel(app: App): Panel {
       shown = PAGE;
       draw();
     });
-  return { element: h("div", {}, tools, list, foot), update: draw };
+  return {
+    element: h("div", {}, tools, list, foot),
+    update: draw,
+    leave: () => rows.forEach((row) => row.leave()),
+  };
 }

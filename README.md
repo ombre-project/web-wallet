@@ -15,9 +15,18 @@ Ombre's browser wallet, in two parts:
   be searched, and goes into a table (CSV) with exact amounts.
 - The keys are made in the browser, by its own random generator, and stay there. The browser stores the wallet as
   Ombre's own two wallet files, encrypted with the password, and Ombre's other wallets can open them.
+- A wallet comes back from its 25 words, from a backup or wallet files, or from its address and both private keys, such
+  as those that `utils/ombre/legacy.py`, in Ombre's sources, makes of the words of an old wallet.
+- With the address and the private view key alone, or from a file of such a wallet, a wallet can only watch. It sees
+  what comes in, and learns what was paid out from the key images of the wallet that can spend. The page saves and reads
+  them as `ombre-wallet-cli` does (`export_key_images`, `import_key_images`), and saves the list of coins for a wallet
+  that is never online (`import_outputs`).
+- It makes and checks the proofs of Ombre's other wallets: that a payment was made, who made it, what a wallet has, and
+  who signed a message. The page hands a proof on in one text, with everything that it takes to check it
+  (`site/src/evidence.ts`).
 - The wallet runs in a web worker (`site/src/worker.ts`). Locking the wallet ends the worker, and with it the memory
   that held the keys. The page (`site/src/app.ts` and its neighbours) only shows what the worker tells it. It has no
-  dependencies: about 65 KB of script, no framework, and no HTML made of strings.
+  dependencies: about 80 KB of script, no framework, and no HTML made of strings.
 - The page talks to the site's own nodes and to nobody else. Its headers forbid everything else to the browser: scripts
   from other places or in the page itself, `eval`, frames, and connections to any other host. People can add nodes of
   their own. For them, a second copy of the worker runs, `free-worker.js`, and only its header allows other nodes.
@@ -50,8 +59,8 @@ python3.15 bin/unpack_backup.py My-wallet.ombre
 ombre-wallet-cli --wallet-file My-wallet
 ```
 
-The page does not have, so far: recovery of old-chain wallets, wallets from keys in place of words, view-only and
-multisig wallets, payment proofs and signed messages.
+The page does not take the words of old-chain wallets, which `legacy.py` turns into keys, and it does not open multisig
+wallets.
 
 ## How the library differs from monero-ts
 
@@ -70,6 +79,16 @@ multisig wallets, payment proofs and signed messages.
 - A payment that waits for a block, or that failed, has the time at which the wallet made it or first saw it
   (`getReceivedTimestamp`); monero-ts leaves that time out.
 - A request of `HttpClient` can have a function `onProgress`, which is called when a part of the answer arrives.
+- `exportKeyImagesFile` and `importKeyImagesFile` write and read the file of `ombre-wallet-cli`'s `export_key_images`.
+  `importKeyImages`, which monero-ts has, shows the node all key images at once, and leaves payments between the
+  wallet's own accounts wrong in the history. `importKeyImagesFile` asks nobody: the wallet scans the chain again with
+  the next `sync`, and finds everything itself. `getWatchOnlyKeysFile` gives the keys file of a copy that can only
+  watch. These three are not there for wallets that run in the library's own web worker.
+- `exportOutputs` fails if something is wrong; in monero-ts it returns the message as if it were the outputs. `getSeed`
+  gives English words for a wallet whose files name no language, such as one of `ombre-wallet-rpc`'s
+  `generate_from_keys`; in monero-ts it fails.
+- Ombre's `crypto.cpp` is compiled with `NDEBUG`, as in Ombre's own programs. Without that, an `assert` in it ended the
+  whole WebAssembly program when somebody checked a proof or a transaction key that has a wrong key in it.
 - monero-cpp (woodser/monero-cpp `d04eaa63`) is a plain folder, `external/monero-cpp`; the repository has no
   submodules.
 - 1 OMB is 10^9 atomic units. `MoneroUtils.AU_PER_XMR` is 10^9, and `MoneroUtils.xmrToAtomicUnits` and
@@ -156,12 +175,14 @@ python3.15 tests/ombre/run-tests.py --ombre ~/ombre chain
 python3.15 tests/ombre/run-tests.py --ombre ~/ombre checks
 ```
 
-`chain` builds a private testnet once, in `build/testnet-chain`: block 1 with the testnet claims. `checks` runs three
+`chain` builds a private testnet once, in `build/testnet-chain`: block 1 with the testnet claims. `checks` runs four
 scripts, each with `ombred` and `ombre-wallet-rpc` on a copy of that chain. Logs are in `build/logs`.
 
-- `tests/ombre/commit-4.7-check.py` uses what the page has besides that: nodes of one's own, settings, backup files,
-  notes, search and the CSV table, accounts, payment links, QR codes with a camera that shows them, several receivers,
-  and scanning again. It reads the page's QR codes with a decoder of its own.
+- `tests/ombre/commit-4.8-check.py` uses wallets from keys, wallets that can only watch, key images, proofs and signed
+  messages. Whatever the page makes, `ombre-wallet-rpc` or `ombre-wallet-cli` reads, and the other way round.
+- `tests/ombre/commit-4.7-check.py` uses what makes the page easier every day: nodes of one's own, settings, backup
+  files, notes, search and the CSV table, accounts, payment links, QR codes with a camera that shows them, several
+  receivers, and scanning again. It reads the page's QR codes with a decoder of its own.
 - `tests/ombre/commit-4.6-check.py` uses the wallet page in a headless Chromium as a person does, under the headers
   that the site will have: a new wallet and its 25 words, payments in both directions, locking, files, restoring, and
   nodes that fail. It works out the expected keys, addresses and words itself, and `ombre-wallet-rpc` proves the

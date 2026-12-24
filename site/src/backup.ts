@@ -18,17 +18,6 @@
 import { Problem } from "./session";
 import type { Files } from "./store";
 
-// base64 and hex are in every browser of 2026, but not yet in TypeScript 5.2's libraries
-declare global {
-  interface Uint8Array {
-    toBase64(): string;
-    toHex(): string;
-  }
-  interface Uint8ArrayConstructor {
-    fromBase64(text: string): Uint8Array;
-  }
-}
-
 const APP = "ombre-web-wallet";
 const KINDS = ["keys", "full"] as const;
 

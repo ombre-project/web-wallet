@@ -4,37 +4,41 @@ import type { App, Panel } from "./app";
 import { writeBackup } from "./backup";
 import { site } from "./config";
 import { h, put } from "./dom";
+import { imagesPart, sourcePart, watchPart } from "./keys";
 import { nodesPart, preferencesPart } from "./pagesettings";
 import {
+  answers,
   aside,
   button,
   buttons,
-  code,
-  copyButton,
   dayText,
   field,
   fileName,
   fold,
+  following,
   form,
   forPasswordManagers,
   money,
   named,
   newPasswordFields,
-  number,
+  passwordField,
   saveFile,
+  SOURCES,
   Wrong,
 } from "./parts";
+import { proofsPart } from "./proofs";
 import type { State } from "./protocol";
 import { Problem } from "./session";
 
 /** The settings; show() opens one of the parts. */
 export function settingsPanel(app: App): Panel & { show(title: string): void } {
   const parts: Panel[] = [
-    wordsPart(app),
+    app.state!.kind === "watching" ? imagesPart(app) : sourcePart(app),
     backupPart(app),
     accountsPart(app),
     namePart(app),
-    keysPart(app),
+    watchPart(app),
+    proofsPart(app),
     missingPart(app),
     nodesPart(app),
     preferencesPart(app),
@@ -60,85 +64,30 @@ export function settingsPanel(app: App): Panel & { show(title: string): void } {
   };
 }
 
-const passwordField = (label = "Password") =>
-  field(label, h("input", { type: "password", autocomplete: "current-password" }));
-
-/** An update() that keeps the name beside a password what the wallet is called now. */
-const following = (name: HTMLInputElement) => (change: Partial<State>) => {
-  if (change.name !== undefined) name.value = change.name;
-};
-
-function wordsPart(app: App): Panel {
-  const place = h("div"),
-    name = forPasswordManagers(app.state!.name),
-    password = passwordField();
-  const ask = aside([name, password.row], "Show the 25 words", "Opening them…", async () => {
-    const { words, height } = await app.session.call("words", password.input.value);
-    password.input.value = "";
-    if (!ask.isConnected) return; // somebody went to another part of the wallet meanwhile
-    put(
-      place,
-      h(
-        "p",
-        {},
-        "Whoever has these words can take the coins. Look around before you go on, and write them on paper only.",
-      ),
-      h("ol", { class: "words", translate: false }, ...words.split(" ").map((word) => h("li", {}, word))),
-      h("p", {}, "A restored wallet can start to scan at ", h("strong", {}, `block ${number(height)}`), "."),
-      buttons(button("Hide them", () => put(place, ask))),
-    );
-  });
-  put(place, ask);
-  return {
-    element: fold(
-      "The 25 words",
-      "They bring this wallet back on any computer.",
-      h("p", {}, "This browser can lose its copy of the wallet, for example when its data are cleared."),
-      place,
-    ),
-    update: following(name),
-    leave() {
-      password.input.value = "";
-      put(place, ask); // nobody should find the words here later
-    },
-  };
-}
-
 function backupPart(app: App): Panel {
   const last = h("p"),
     files = h("div");
-  const way = (value: string, label: string, hint: string) => {
-    const radio = h("input", { type: "radio", name: "backup", value, checked: value === "full" });
-    const row = h(
-      "div",
-      { class: "choice" },
-      h("label", {}, radio, h("span", {}, label, h("span", { class: "hint" }, hint))),
-    );
-    return { radio, row };
-  };
-  const full = way("full", "everything", "Opens at once, with your notes, names and history.");
-  const keys = way(
-    "keys",
-    "only the keys",
-    "A small file that brings the coins back, also in years. The wallet scans the chain again, and your notes, the names of accounts and addresses, and whom you paid are not in it.",
-  );
-  const save = aside(
-    [h("fieldset", { class: "choices" }, h("legend", {}, "Put into the file"), full.row, keys.row)],
-    "Save a backup file",
-    "Making the backup…",
-    async () => {
-      const { name, created } = app.state!;
-      const about = {
-        network: site.network,
-        name,
-        created: new Date(created).toISOString(),
-        exported: new Date().toISOString(),
-        kind: full.radio.checked ? "full" : "keys",
-      } as const;
-      saveFile(`${fileName(name)}.ombre`, await writeBackup(about, await app.session.call("files")));
-      await app.session.call("noteBackup", true);
+  const watching = app.state!.kind === "watching";
+  const content = answers("Put into the file", [
+    { value: "full", label: "everything", hint: "Opens at once, with your notes, names and history." },
+    {
+      value: "keys",
+      label: "only the keys",
+      hint: `A small file that brings the ${watching ? "wallet" : "coins"} back, also in years. The wallet scans the chain again, and your notes, the names of accounts and addresses, and ${watching ? "the key images" : "whom you paid"} are not in it.`,
     },
-  );
+  ]);
+  const save = aside([content.row], "Save a backup file", "Making the backup…", async () => {
+    const { name, created } = app.state!;
+    const about = {
+      network: site.network,
+      name,
+      created: new Date(created).toISOString(),
+      exported: new Date().toISOString(),
+      kind: content.chosen(),
+    };
+    saveFile(`${fileName(name)}.ombre`, await writeBackup(about, await app.session.call("files")));
+    await app.session.call("noteBackup", true);
+  });
 
   // the wallet's own two files, as Ombre's other wallets have them
   const raw = aside([], "Export the wallet files", "Preparing the files…", async () => {
@@ -252,7 +201,7 @@ function accountsPart(app: App): Panel {
   return {
     element: fold(
       "Accounts",
-      "Keep money apart in one wallet, under one password and the same 25 words.",
+      `Keep money apart in one wallet, under one password and the same ${app.state!.kind === "words" ? "25 words" : "keys"}.`,
       h(
         "p",
         {},
@@ -311,7 +260,11 @@ function namePart(app: App): Panel {
       "Of this wallet, in this browser.",
       rename,
       h("h3", {}, "Password"),
-      h("p", {}, "The 25 words stay the same. Backup files that you made before keep the password that they have."),
+      h(
+        "p",
+        {},
+        `The ${SOURCES[app.state!.kind]} stay the same. Backup files that you made before keep the password that they have.`,
+      ),
       change,
       said,
     ),
@@ -323,61 +276,8 @@ function namePart(app: App): Panel {
   };
 }
 
-function keysPart(app: App): Panel {
-  const place = h("div"),
-    name = forPasswordManagers(app.state!.name),
-    password = passwordField();
-  const line = (name: string, value: string) =>
-    h(
-      "div",
-      {},
-      h("dt", {}, name),
-      h(
-        "dd",
-        {},
-        code(value),
-        copyButton("Copy", () => value),
-      ),
-    );
-  const ask = aside([name, password.row], "Show the keys", "Opening them…", async () => {
-    const keys = await app.session.call("keys", password.input.value);
-    password.input.value = "";
-    if (!ask.isConnected) return;
-    put(
-      place,
-      h(
-        "p",
-        {},
-        "Whoever has the address and the private view key sees every payment that this wallet gets, for good.",
-      ),
-      h(
-        "dl",
-        {},
-        line("Address", keys.address),
-        line("Private view key", keys.privateView),
-        line("Public view key", keys.publicView),
-        line("Public spend key", keys.publicSpend),
-        h("div", {}, h("dt", {}, "Scan the chain from"), h("dd", {}, `block ${number(keys.height)}`)),
-      ),
-      buttons(button("Hide them", () => put(place, ask))),
-    );
-  });
-  put(place, ask);
-  return {
-    element: fold(
-      "Keys to watch the wallet with",
-      "For another program that shows its payments and cannot spend them.",
-      place,
-    ),
-    update: following(name),
-    leave() {
-      password.input.value = "";
-      put(place, ask);
-    },
-  };
-}
-
 function missingPart(app: App): Panel {
+  const watching = app.state!.kind === "watching"; // it does not know its spent coins by the key images that a node has
   const said = h("p", { role: "status" });
   const spent = aside([], "Ask what is spent", "Asking the node…", async () => {
     put(said);
@@ -405,12 +305,14 @@ function missingPart(app: App): Panel {
     element: fold(
       "Missing coins",
       "When the balance looks wrong.",
-      h(
-        "p",
-        {},
-        "Do coins count as spent that are not, or the other way round? A node can tell. From the question, it learns which payments on the chain are yours, and can recognise those that you make later with the coins that you have now.",
-      ),
-      spent,
+      watching
+        ? null
+        : h(
+            "p",
+            {},
+            "Do coins count as spent that are not, or the other way round? A node can tell. From the question, it learns which payments on the chain are yours, and can recognise those that you make later with the coins that you have now.",
+          ),
+      watching ? null : spent,
       h(
         "p",
         {},
@@ -428,6 +330,7 @@ function missingPart(app: App): Panel {
 }
 
 function removePart(app: App): Panel {
+  const { kind } = app.state!;
   const sure = h("input", { type: "checkbox" });
   const remove = form(
     [
@@ -435,7 +338,7 @@ function removePart(app: App): Panel {
         "label",
         { class: "check" },
         sure,
-        h("span", {}, "I have the 25 words of this wallet, or I do not need it any more."),
+        h("span", {}, `I have the ${SOURCES[kind]} of this wallet, or I do not need it any more.`),
       ),
     ],
     "Remove wallet",
@@ -452,7 +355,13 @@ function removePart(app: App): Panel {
     element: fold(
       "Remove this wallet from this browser",
       "Its coins stay on the chain.",
-      h("p", {}, "Its files here are deleted. Only the 25 words or a backup file can reach the coins then."),
+      h(
+        "p",
+        {},
+        kind === "watching"
+          ? "Its files here are deleted. The wallet that can spend the coins is not touched."
+          : `Its files here are deleted. Only the ${SOURCES[kind]} or a backup file can reach the coins then.`,
+      ),
       remove,
     ),
   };

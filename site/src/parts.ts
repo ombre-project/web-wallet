@@ -1,6 +1,7 @@
 /** Pieces of the page that its screens share. */
 import { splitAmount } from "./amount";
 import { Child, h, write } from "./dom";
+import type { Kind, State } from "./protocol";
 import { Problem } from "./session";
 
 // --------------------------------------------------------------------------------------- amounts, addresses, time
@@ -40,6 +41,13 @@ export const named = (name: string) =>
 /** Whose an address is that the wallet has itself; `account` is its account there, and `of` how many the wallet has. */
 export const ownText = (account: string, of: number) =>
   of > 1 ? `Your own account “${named(account)}”.` : "An address of this wallet.";
+
+/** What brings a wallet back, by what it is made of. */
+export const SOURCES: Record<Kind, string> = {
+  words: "25 words",
+  keys: "keys",
+  watching: "address and view key",
+};
 
 export const count = (n: number, one: string, many = `${one}s`) => `${number(n)} ${n === 1 ? one : many}`;
 export const number = (n: number) => n.toLocaleString("en-US");
@@ -150,6 +158,41 @@ export function field<I extends Input>(label: string, input: I, hint: Child = nu
   };
 }
 
+/** A field for what people copy and do not write: an address, a key, a proof. */
+export function copiedField(label: string, rows: number, hint: Child = null): Field<HTMLTextAreaElement> {
+  const one = field(
+    label,
+    h("textarea", {
+      ...{ rows, class: "address", translate: false },
+      ...{ autocomplete: "off", autocapitalize: "none", spellcheck: false },
+    }),
+    hint,
+  );
+  one.input.setAttribute("data-gramm", "false"); // a writing assistant would send it to its server
+  return one;
+}
+
+/** A question with a few answers to choose from, the first one at the start. An answer can bring a field along, which
+ *  shows while it is the chosen one. */
+export function answers<T extends string>(
+  question: string,
+  all: { value: T; label: string; hint: string; more?: Field<any> }[],
+): { row: HTMLElement; chosen(): T } {
+  const name = `answer-${++fields}`;
+  const rows = all.map(({ value, label, hint, more }, i) => {
+    const radio = h("input", { type: "radio", name, value, checked: i === 0 });
+    const text = h("label", {}, radio, h("span", {}, label, h("span", { class: "hint" }, hint)));
+    return { value, radio, row: h("div", { class: "choice" }, text, more?.row) };
+  });
+  const follow = () => rows.forEach(({ radio, row }) => row.classList.toggle("chosen", radio.checked));
+  rows.forEach(({ radio }) => radio.addEventListener("change", follow));
+  follow();
+  return {
+    row: h("fieldset", { class: "choices" }, h("legend", {}, question), ...rows.map(({ row }) => row)),
+    chosen: () => rows.find(({ radio }) => radio.checked)!.value,
+  };
+}
+
 /** A list to choose one of: `options` are pairs of a value and what people read. */
 export function choice(options: [value: string, text: string][], chosen: string): HTMLSelectElement {
   return h("select", {}, ...options.map(([value, text]) => h("option", { value, selected: value === chosen }, text)));
@@ -218,6 +261,16 @@ export function fold(title: string, hint: string, ...inside: Child[]): HTMLDetai
   return h("details", { class: "fold" }, h("summary", {}, h("span", {}, title), about), h("div", {}, ...inside));
 }
 
+/** A text to hand on to somebody, shown as it is copied. */
+export function toHandOn(title: string, hint: string, text: string): HTMLElement {
+  const shown = field(
+    title,
+    h("textarea", { readOnly: true, rows: 3, class: "given", value: text, translate: false }),
+    hint,
+  );
+  return h("div", {}, shown.row, buttons(copyButton("Copy", () => text)));
+}
+
 /** The wallet's name beside its password, for programs that keep passwords; people do not see it. */
 export const forPasswordManagers = (name: string) =>
   h("input", {
@@ -228,6 +281,14 @@ export const forPasswordManagers = (name: string) =>
     hidden: true,
     aria: { label: "Name" },
   });
+
+/** An update() that keeps the name beside a password what the wallet is called now. */
+export const following = (name: HTMLInputElement) => (change: Partial<State>) => {
+  if (change.name !== undefined) name.value = change.name;
+};
+
+export const passwordField = (label = "Password") =>
+  field(label, h("input", { type: "password", autocomplete: "current-password" }));
 
 const MIN_PASSWORD = 12;
 export const isShort = (password: string) => [...password].length < MIN_PASSWORD;

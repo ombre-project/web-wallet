@@ -37,7 +37,9 @@ def read_backup(data: bytes) -> tuple[dict, bytes, bytes]:
     if type(written) in (int, float) and written > 1:  # a bool is no number here
         raise ValueError("a newer version of the wallet page has made this backup")
     try:
-        if type(written) is not int or not all(isinstance(about[part], str) for part in (*FIELDS[1:], "sha256")):
+        if type(written) is not int or written != 1:
+            raise TypeError("no format that there ever was")
+        if not all(isinstance(about[part], str) for part in (*FIELDS[1:], "sha256")):
             raise TypeError("a part of another type")
         keys, cache = (base64.b64decode(about[part], validate=True) for part in ("keys", "cache"))
         lines = [*(about[field] for field in FIELDS), len(keys), len(cache)]

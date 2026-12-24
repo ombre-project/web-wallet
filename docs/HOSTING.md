@@ -145,11 +145,11 @@ version that you have deployed. Without a connection it does not open.
 
 ## Who can touch the coins
 
-Visitors trust whoever can change the page: a changed page could send their 25 words elsewhere. So protect the
+Visitors trust whoever can change the page: a changed page could send their 25 words or keys elsewhere. So protect the
 Cloudflare account and the domain's account with two-factor authentication, give nobody a token that can deploy, build
 only from published commits, and publish the `SHA256SUMS` of each version with its commit, so that others can build
 the same commit and compare. The page itself tells visitors to keep only small amounts in it.
 
-The node cannot take coins. It sees its clients' internet addresses, the blocks that they ask for and the payments
-that they send, but not their addresses or balances; `access_log off` in the nginx settings keeps nginx from writing
-them down.
+The node cannot take coins. It sees its clients' internet addresses, the blocks that they ask for, the payments that
+they send, and the transactions whose proofs they make or check, but not their addresses or balances; `access_log off`
+in the nginx settings keeps nginx from writing them down.

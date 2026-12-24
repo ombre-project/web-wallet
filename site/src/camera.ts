@@ -103,9 +103,6 @@ export function scanner(found: (text: string) => void): { element: HTMLElement; 
     end = undefined;
     put(element, open, problem);
   };
-  const hidden = () => {
-    if (document.visibilityState === "hidden") stop();
-  };
 
   async function scan(): Promise<void> {
     endScan();
@@ -121,6 +118,10 @@ export function scanner(found: (text: string) => void): { element: HTMLElement; 
     halt.focus(); // the button that had it is gone
     let stream: MediaStream | undefined;
     let reader: Reader | undefined;
+    // one of its own for each scan: one that was stopped may end only when the next has begun, and takes away its own
+    const hidden = () => {
+      if (document.visibilityState === "hidden") stop();
+    };
     const off = () => {
       stream?.getTracks().forEach((track) => track.stop());
       reader?.end();

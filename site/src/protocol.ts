@@ -2,12 +2,17 @@
  * What the page and its wallet worker say to each other. The page asks for the functions of `Calls` by name; the worker
  * answers each one, and sends the parts of `State` that changed whenever they change.
  */
+import type { Evidence } from "./evidence";
 import type { Files } from "./store";
 
 export type Network = "mainnet" | "testnet" | "stagenet";
 
 /** What a problem is about, if it is something that the person typed. */
-export type About = "address" | "amount" | "";
+export type About = "address" | "amount" | "spend" | "view" | "transaction" | "";
+
+/** What a wallet is made of, and what brings it back: its 25 words; its two private keys, if it has no words; or its
+ *  address and its private view key, with which it can only watch: it sees what comes in, and cannot pay. */
+export type Kind = "words" | "keys" | "watching";
 
 /** How much fee a payment offers, in the order of the library's MoneroTxPriority. */
 export const SPEEDS = ["default", "low", "normal", "fast"] as const;
@@ -31,9 +36,10 @@ export interface Words {
   height: number; // where a wallet restored from the words can start to scan
 }
 
-/** What other programs need to watch this wallet, but not to spend from it. */
+/** The wallet's keys. With the address and the private view key, others can watch it, but not spend from it. */
 export interface Keys {
   address: string;
+  privateSpend: string; // only if the wallet is made of its keys, else ""
   privateView: string;
   publicView: string;
   publicSpend: string;
@@ -66,12 +72,29 @@ export interface Sent {
   unsure: boolean; // no node said whether it has the next one, so it may have gone
 }
 
+/** What shows that this wallet paid somebody. */
+export interface Proofs {
+  payments: { address: string; proof: string }[]; // one for each address that it paid, if the wallet still knows them
+  key: string; // the transaction's, or "" if the wallet does not have it
+  spend: string; // that the transaction is this wallet's
+}
+
+/** What a piece of evidence shows. */
+export type Finding =
+  | { right: false }
+  | { right: true; sort: "payment" | "key"; amount: bigint; blocks: number } // blocks: 0 while it waits for one
+  | { right: true; sort: "spend" }
+  | { right: true; sort: "reserve"; amount: bigint; spent: bigint } // spent: of the amount, since the proof was made
+  | { right: true; sort: "signature"; watcher: boolean; old: boolean }; // watcher: who only watches could sign so
+
 export interface Calls {
   start(setup: Setup): void;
   create(name: string, password: string): Words;
   keep(): void;
   look(): void; // whether there is something new, now
   restore(name: string, password: string, words: string, from: From): void;
+  // without the private spend key, a wallet that can only watch
+  restoreKeys(name: string, password: string, address: string, spend: string, view: string, from: From): void;
   // a new password, or "", and when the files were saved, in ms since 1970
   openFiles(
     name: string,
@@ -97,6 +120,14 @@ export interface Calls {
   changePassword(old: string, next: string): void;
   rename(name: string): void;
   files(): Files;
+  watcher(): Files; // of a copy of this wallet that can only watch
+  keyImages(): Uint8Array; // for such a copy, as ombre-wallet-cli's export_key_images writes them
+  readKeyImages(file: Uint8Array): number; // how many of them were new; if any, the wallet scans the chain again
+  coins(): Uint8Array; // for a wallet that is never online, as ombre-wallet-cli's export_outputs writes them
+  prove(hash: string, message: string): Proofs;
+  proveHoldings(amount: bigint | null, message: string): string; // of the account, or null for all that the wallet has
+  sign(account: number, index: number, message: string): string; // with the account's address of this number
+  check(evidence: Evidence): Finding;
   noteBackup(saved: boolean): void; // saved to a file, or: remind the person of that another time
   useNodes(nodes: string[]): void;
   nextNode(): void;
@@ -113,6 +144,7 @@ export interface Account {
   address: string; // its main one
   balance: bigint;
   unlocked: bigint;
+  unsure: bigint; // of the balance: coins that may be spent already, for all that a watching wallet knows
 }
 
 export interface Address {
@@ -147,6 +179,8 @@ export type Phase = "connecting" | "scanning" | "ready" | "waiting" | "offline";
 export interface State {
   id: string; // of the wallet in this browser's store
   name: string;
+  kind: Kind;
+  single: boolean; // one key is both its private keys, as in the old Ombre's shortest addresses: who can watch, can spend
   created: number; // when this browser got it, in ms since 1970
   phase: Phase;
   problem: string; // why the phase is waiting or offline, for people

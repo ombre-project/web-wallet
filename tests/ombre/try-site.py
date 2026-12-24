@@ -7,8 +7,8 @@
 #
 # It starts a private testnet on a copy of the checks' chain (ombred: offline, --fixed-difficulty 1), adds a block to
 # it every 20 seconds, makes the page for http://127.0.0.1:8080 and serves it with the headers that it will have on the
-# web. It prints the 25 words of two test wallets that own coins on that chain. Their keys are public test keys, in
-# Ombre's utils/ombre/block1.py. Nothing leaves this computer. Any browser on it can open the page, in any account.
+# web. It prints the 25 words and the keys of two test wallets that own coins on that chain. These are public test keys,
+# in Ombre's utils/ombre/block1.py. Nothing leaves this computer. Any browser on it can open the page, in any account.
 #
 # Run from the web wallet's source folder, after bin/build_all.sh and the runner's chain mode; Ctrl+C ends it:
 #   python3.15 tests/ombre/try-site.py --ombre <Ombre source folder>
@@ -69,10 +69,14 @@ def main() -> int:
         with ss.SiteServer(WORK / "site", args.port):
             print(
                 f"\nThe wallet page is at  {address}  on this computer. Ctrl+C ends it.\n\n"
-                f"Two test wallets with coins, to restore from their words (scan from the first block):\n"
+                f"Two test wallets with coins, to restore from their words or their keys, or to watch with the address "
+                f"and the\nview key alone (scan from the first block):\n"
             )
             for wallet in record["wallets"][:2]:
-                print(f"  {wallet['total'] // c45.COIN:,} OMB\n  {words.seed(bytes.fromhex(wallet['spend_secret']))}\n")
+                print(f"  {wallet['total'] // c45.COIN:,} OMB\n  {words.seed(bytes.fromhex(wallet['spend_secret']))}")
+                for name, part in (("address", "address"), ("spend key", "spend_secret"), ("view key", "view_secret")):
+                    print(f"  {name:<9}  {wallet[part]}")
+                print()
             print(f"To try a node of your own (Settings, Nodes), add  http://localhost:{daemon.restricted_port}\n")
             print(f"A new block comes every {args.block_time:g} seconds. Blocks so far: {daemon.height()}", flush=True)
             try:

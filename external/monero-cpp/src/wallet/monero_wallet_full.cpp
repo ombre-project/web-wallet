@@ -1330,6 +1330,7 @@ namespace monero {
     } else {
       if (m_w2->watch_only()) throw std::runtime_error("The wallet is watch-only. Cannot retrieve seed.");
       if (!m_w2->is_deterministic()) throw std::runtime_error("The wallet is non-deterministic. Cannot display seed.");
+      if (m_w2->get_seed_language().empty()) m_w2->set_seed_language("English"); // Ombre: ombre-wallet-rpc's generate_from_keys sets none, and wallet2 then gives no words
       if (!m_w2->get_seed(seed)) throw std::runtime_error("Failed to get seed.");
     }
     return std::string(seed.data(), seed.size());
@@ -2046,6 +2047,85 @@ namespace monero {
     result->m_spent_amount = spent;
     result->m_unspent_amount = unspent;
     return result;
+  }
+
+  // Ombre: what stands before the encrypted part of wallet2's files: KEY_IMAGE_EXPORT_FILE_MAGIC and SIGNED_TX_PREFIX there
+  static const std::string KEY_IMAGES_MAGIC = "Ombre key image export\003";
+  static const std::string SIGNED_TXS_MAGIC = "Ombre signed tx set\005";
+
+  // the file as wallet2::export_key_images() writes it: the number of the first output, in 4 bytes, the wallet's public
+  // spend and view keys, and then a key image and its signature for every output
+  std::string monero_wallet_full::export_key_images_file() const {
+    MTRACE("monero_wallet_full::export_key_images_file()");
+    assert_not_closed();
+    sync_op_lock op_lock(*this); // do not refresh while exporting key images
+    const cryptonote::account_public_address& address = m_w2->get_account().get_keys().m_account_address;
+    std::string data(4, '\0'); // it begins with the first one
+    data.append((const char*) &address.m_spend_public_key, sizeof(crypto::public_key));
+    data.append((const char*) &address.m_view_public_key, sizeof(crypto::public_key));
+    for (const auto& signed_key_image : m_w2->export_key_images(true).second) {
+      data.append((const char*) &signed_key_image.first, sizeof(crypto::key_image));
+      data.append((const char*) &signed_key_image.second, sizeof(crypto::signature));
+    }
+    return epee::string_tools::buff_to_hex_nodelimer(KEY_IMAGES_MAGIC + m_w2->encrypt_with_view_secret_key(data));
+  }
+
+  uint64_t monero_wallet_full::import_key_images_file(const std::string& file_hex) {
+    MTRACE("monero_wallet_full::import_key_images_file()");
+    assert_not_closed();
+    if (!m_w2->watch_only()) throw std::runtime_error("Only a watch-only wallet needs key images");
+    std::string data;
+    if (!epee::string_tools::parse_hexstr_to_binbuff(file_hex, data) || data.compare(0, KEY_IMAGES_MAGIC.size(), KEY_IMAGES_MAGIC) != 0) {
+      throw std::runtime_error("Not a file of key images");
+    }
+    sync_op_lock op_lock(*this); // do not refresh while importing key images
+
+    // read it as wallet2::import_key_images() does
+    const cryptonote::account_public_address& address = m_w2->get_account().get_keys().m_account_address;
+    const size_t key_size = sizeof(crypto::public_key), head_size = 4 + 2 * key_size;
+    const size_t image_size = sizeof(crypto::key_image), record_size = image_size + sizeof(crypto::signature);
+    try {
+      data = m_w2->decrypt_with_view_secret_key(data.substr(KEY_IMAGES_MAGIC.size()));
+    } catch (const std::exception& e) {
+      throw std::runtime_error("Key images of another wallet, or damaged ones");
+    }
+    if (data.size() < head_size || (data.size() - head_size) % record_size != 0 ||
+        memcmp(&data[4], &address.m_spend_public_key, key_size) != 0 || memcmp(&data[4 + key_size], &address.m_view_public_key, key_size) != 0) {
+      throw std::runtime_error("Key images of another wallet, or damaged ones");
+    }
+    uint64_t offset = 0;
+    for (int i = 3; i >= 0; --i) offset = (offset << 8) | (uint8_t) data[i];
+    std::vector<std::pair<crypto::key_image, crypto::signature>> key_images((data.size() - head_size) / record_size);
+    for (size_t i = 0; i < key_images.size(); ++i) {
+      memcpy(&key_images[i].first, &data[head_size + i * record_size], image_size);
+      memcpy(&key_images[i].second, &data[head_size + i * record_size + image_size], sizeof(crypto::signature));
+    }
+
+    // wallet2 checks each signature against the output that the key image is for, and asks no node here
+    const auto count_known = [this]() {
+      uint64_t known = 0;
+      for (size_t i = 0; i < m_w2->get_num_transfer_details(); ++i) known += m_w2->get_transfer_details(i).m_key_image_known;
+      return known;
+    };
+    const uint64_t known_before = count_known();
+    uint64_t spent = 0, unspent = 0;
+    m_w2->import_key_images(key_images, offset, spent, unspent, false);
+
+    // A rescan forgets key images, except those that wallet2 keeps by the outputs' keys: they are there for the change of
+    // transactions that were signed offline, and come in with these. So hand it all that it knows with an empty set.
+    tools::wallet2::signed_tx_set set;
+    for (size_t i = 0; i < m_w2->get_num_transfer_details(); ++i) {
+      const tools::wallet2::transfer_details& output = m_w2->get_transfer_details(i);
+      if (output.m_key_image_known) set.tx_key_images[output.get_public_key()] = output.m_key_image;
+    }
+    std::string blob;
+    std::vector<tools::wallet2::pending_tx> no_txs;
+    if (!::serialization::dump_binary(set, blob) || !m_w2->parse_tx_from_str(SIGNED_TXS_MAGIC + m_w2->encrypt_with_view_secret_key(blob), no_txs, nullptr)) {
+      throw std::runtime_error("The wallet did not keep the key images");
+    }
+    const uint64_t found = count_known() - known_before;
+    if (found > 0) m_w2->rescan_blockchain(false, false); // forgets the scan, and leaves the new one to sync()
+    return found;
   }
 
   void monero_wallet_full::freeze_output(const std::string& key_image) {
