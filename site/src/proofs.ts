@@ -329,7 +329,11 @@ function holdingsPart(app: App): Panel {
     h("input", { type: "text", inputMode: "decimal", autocomplete: "off", class: "amount" }),
   );
   const which = answers("The proof is about", [
-    { value: "all", label: "everything in this wallet", hint: "All its accounts, to the last coin." },
+    {
+      value: "all",
+      label: "everything in this wallet",
+      hint: "All its accounts, to the last coin. Only the coins of a payment that is not in a block yet are left out.",
+    },
     {
       value: "some",
       label: "at least an amount",

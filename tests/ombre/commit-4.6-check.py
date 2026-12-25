@@ -94,8 +94,8 @@ def static_checks(args) -> bool:
     )
     build_all = Path("bin/build_all.sh").read_text()
     check(
-        "command -v" in build_all and "commit-3.16-check.py" in build_all and "npm run build_site" in build_all,
-        "bin/build_all.sh names a missing program and an Ombre older than 3.16 at once, and bundles the page",
+        "command -v" in build_all and "commit-3.19-check.py" in build_all and "npm run build_site" in build_all,
+        "bin/build_all.sh names a missing program and an Ombre older than 3.19 at once, and bundles the page",
     )
     parts = Path("build/site-parts")
     names = ("app.js", "worker.js", "packages.txt", "notices.txt", "version.txt")

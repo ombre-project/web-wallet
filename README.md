@@ -64,7 +64,7 @@ wallets.
 
 ## How the library differs from monero-ts
 
-- The WebAssembly is compiled from an Ombre source folder named by `OMBRE_DIR` (core commit 3.16 or later), built
+- The WebAssembly is compiled from an Ombre source folder named by `OMBRE_DIR` (core commit 3.19 or later), built
   natively once, since the wallet takes its translations header from that build. There is no Monero submodule.
 - The wallet's error messages name Ombre's source files by their place in Ombre's folder, not in the folder of the
   machine that built it.

@@ -13,7 +13,7 @@
 
 # Ombre: the core is the Ombre source folder in OMBRE_DIR, built natively already (its translations header)
 [ -f "${OMBRE_DIR}/src/cryptonote_config.h" ] || { echo "Set OMBRE_DIR to an Ombre source folder, e.g. OMBRE_DIR=\$HOME/ombre"; exit 1; }
-[ -f "${OMBRE_DIR}/tests/ombre/commit-3.16-check.py" ] || { echo "Ombre in ${OMBRE_DIR} is older than commit 3.16, whose wallet fixes this wallet needs"; exit 1; }
+[ -f "${OMBRE_DIR}/tests/ombre/commit-3.19-check.py" ] || { echo "Ombre in ${OMBRE_DIR} is older than commit 3.19, whose wallet fixes this wallet needs"; exit 1; }
 [ -f "${OMBRE_DIR}/build/release/translations/translation_files.h" ] || { echo "Build Ombre in ${OMBRE_DIR} first"; exit 1; }
 export OMBRE_DIR
 

@@ -20,7 +20,8 @@
 #   6  proofs of payments, of who paid, and transaction keys: made in the page and checked by ombre-wallet-rpc, made
 #      there and checked in the page; wrong ones, forgeable ones, and payments that the node or the wallet does not know.
 #      Since commit 4.9: no proof of what a wallet has paid to itself
-#   7  proofs of what a wallet has, also with more coins than a public node tells of at once
+#   7  proofs of what a wallet has, also with more coins than a public node tells of at once. Since commit 4.10: also
+#      while a payment waits for its block
 #   8  signed messages
 #   9  a wallet program that breaks: the page says so, and the wallet opens again as it was stored
 #  10  the camera: a scan that was stopped takes nothing away from the next one
@@ -1050,6 +1051,8 @@ def proofs_of(page, message: str = "") -> dict[str, dict[str, str]]:
 
 
 FALSE = "Wrong: it does not fit what you entered. Something was copied wrongly, or it is false."
+ON_ITS_WAY = "A payment is still on its way. Until it is in a block, neither its coins nor its change can be proven."
+TOO_MUCH = "This account does not hold that much."
 UNKNOWN = "The node does not know this transaction. One that was sent a moment ago can take a minute to get there."
 
 
@@ -1440,7 +1443,7 @@ def holdings(t: Pages) -> None:
         sub = complaint(other)
         right_again = judged(other, whole["text"])
         check(
-            amounts["1000000000"] == ("Amount in OMB", "This account does not hold that much.")
+            amounts["1000000000"] == ("Amount in OMB", TOO_MUCH)
             and all(field == "Amount in OMB" for field, _ in amounts.values())
             and len({text for _, text in amounts.values()}) == 3
             and set(false.values()) == {FALSE}
@@ -1451,25 +1454,67 @@ def holdings(t: Pages) -> None:
             f"{amounts} {false} {sub} {right_again!r}",
         )
 
+        def show(account: str, units: int) -> None:
+            t.choose(page, "Account", account)
+            page.wait(f"document.querySelector('.balance').textContent === {json.dumps(shown(units))}", "its balance")
+
+        def show_first() -> None:
+            t.choose(page, "Account", "Main account")
+            page.wait("((e) => !e.disabled && e.selectedIndex === 0)(document.querySelector('#account'))", "it")
+
+        def refused(units: int) -> tuple[str, str]:
+            settings(page, "Proofs and signatures", "Prove what you have")
+            page.tick("at least an amount")
+            page.fill("Amount in OMB", omb(units))
+            page.click("Make the proof")
+            return complaint(page)
+
         # from another account of the wallet
+        second_account(page)
+        show("Savings", 0)
+        nothing = refused(1)  # wallet2 calls it "Zero balance", as if the whole wallet were empty
+        show_first()
         pay(t, page, t.expect_sub(c["spend_secret"], 1, 0), 3 * COIN)
         t.mine(1, page)
-        t.choose(page, "Account", "Account 1")
-        page.wait(f"document.querySelector('.balance').textContent === {json.dumps(shown(3 * COIN))}", "the account")
+        show("Savings", 3 * COIN)
         second = prove_holdings(page, "", "2")
-        t.choose(page, "Account", "Main account")
-        page.wait("((e) => !e.disabled && e.selectedIndex === 0)(document.querySelector('#account'))", "the first one")
+        show_first()
         check(
-            second["Address"] == c["address"]
+            nothing == ("Amount in OMB", TOO_MUCH)
+            and second["Address"] == c["address"]
             and rpc(second) == (True, 3 * COIN, 0)
             and judged(other, second["text"]) == "Right: the wallet of this address has at least 3 OMB.",
             "a proof about the account that the page shows is made of the coins of this account only",
-            f"{second['Address']} {rpc(second)}",
+            f"{nothing} {second['Address']} {rpc(second)}",
+        )
+
+        # while a payment waits for its block
+        had = units_of(t.balance(page))
+        pay(t, page, b["address"], 2 * COIN)
+        waiting = prove_holdings(page, message)
+        now = rpc(waiting)
+        why = [refused(now[1] + 1), refused(units_of(t.balance(page)) + 1)]
+        show("Savings", 3 * COIN)  # nothing of this account is on its way
+        why.append(refused(3 * COIN + 1))
+        order = {"amount": COIN, "address": t.expect_sub(c["spend_secret"], 1, 0)}
+        t.wallet.rpc("transfer", {"destinations": [order], "account_index": 0})  # and now a payment to it is
+        t.look(page)
+        show("Savings", 4 * COIN)
+        why += [refused(4 * COIN), refused(4 * COIN + 1)]
+        show_first()
+        t.mine(1, page)
+        check(
+            now[0]
+            and 0 < now[1] < units_of(t.balance(page)) < had
+            and now[2] == 0
+            and rpc(waiting) == now
+            and why == [("Amount in OMB", text) for text in (ON_ITS_WAY, TOO_MUCH, TOO_MUCH, ON_ITS_WAY, TOO_MUCH)],
+            "while a payment waits for its block, a proof leaves out its coins, so it is still right after that; when more "
+            "cannot be proven, the page says whether the payment is the reason, or the account does not hold that much",
+            f"{had} {now} {rpc(waiting)} {why}",
         )
 
         # when some of it is spent
-        pay(t, page, b["address"], 2 * COIN)
-        t.mine(1, page)
         _, total, spent = rpc(whole)
         later = judged(other, whole["text"])
         check(
@@ -1490,10 +1535,17 @@ def holdings(t: Pages) -> None:
     settings(poor, "Proofs and signatures", "Prove what you have")
     poor.click("Make the proof")
     nothing = above_button(poor)
+    t.mine(9)  # the change of the last payment can be spent again
+    order = {"amount": COIN, "address": keys["primary"]}
+    t.wallet.rpc("transfer", {"destinations": [order], "account_index": 0})
+    t.look(poor)
+    poor.wait(f"document.querySelector('.balance').textContent === {json.dumps(shown(COIN))}", "its first payment")
+    poor.click("Make the proof")
+    coming = above_button(poor)
     check(
-        nothing == "This wallet holds nothing that it could prove.",
-        "a wallet without a coin says that it has nothing to prove",
-        repr(nothing),
+        (nothing, coming) == ("This wallet holds nothing that it could prove.", ON_ITS_WAY),
+        "a wallet without a coin says that it has nothing to prove, and one with its first payment on its way says that",
+        f"{nothing!r} {coming!r}",
     )
     t.pages += [page, other, poor]
 

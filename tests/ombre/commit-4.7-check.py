@@ -346,7 +346,7 @@ def qr_codes(args) -> None:
 
 def library_links(t) -> None:
     """Payment links of the library"""
-    address, note = t.record["wallets"][1]["address"], "Zoë + 1/2 & more: 100%?"
+    address, note = t.record["wallets"][1]["address"], "Zoë + 1/2 & more = 100%?"
     script = """
       const ombre = require("./dist/index.js"), [address, amount, note] = JSON.parse(process.argv[1]);
       (async () => {
